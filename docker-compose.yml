@@ -17,7 +17,6 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    image: gudai-darri-ops-backend:1.0.0
     container_name: gd-ops-backend
     restart: unless-stopped
     environment:
@@ -67,7 +66,6 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    image: gudai-darri-ops-frontend:1.0.0
     container_name: gd-ops-frontend
     restart: unless-stopped
     depends_on:

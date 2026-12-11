@@ -1,16 +1,18 @@
 # syntax=docker/dockerfile:1.7
 
 # ---------------------------------------------------------------------------
-# Build: TypeScript -> dist, native better-sqlite3 compiled against this image.
+# Build: TypeScript -> dist.
+#
+# Deliberately contains NO apt-get:
+#   * `node:22-bookworm` (non-slim) already carries the build toolchain.
+#   * better-sqlite3 13 installs a prebuilt binary on linux amd64/arm64, so a
+#     compiler is normally never invoked. If a prebuild is missing, the full
+#     image still has gcc/g++/make for the node-gyp fallback.
+# This keeps the build working on hosts where apt mirrors are unreachable.
 # ---------------------------------------------------------------------------
-FROM node:22-bookworm-slim AS build
+FROM node:22-bookworm AS build
 
 WORKDIR /app
-
-# Toolchain for better-sqlite3 when a prebuilt binary is unavailable.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 make g++ ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -21,7 +23,7 @@ RUN npm run build \
     && npm prune --omit=dev
 
 # ---------------------------------------------------------------------------
-# Runtime: no compiler, no dev dependencies, non-root user.
+# Runtime: no package manager, no compiler, non-root user.
 # ---------------------------------------------------------------------------
 FROM node:22-bookworm-slim AS runtime
 
@@ -32,9 +34,9 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tini \
-    && rm -rf /var/lib/apt/lists/*
+# Trust store for outbound HTTPS (BoM, ADS-B, aviationweather, scrapers).
+# Copied from the build image so the runtime layer needs no apt.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/node_modules ./node_modules
@@ -49,5 +51,6 @@ VOLUME ["/app/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3001)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-ENTRYPOINT ["/usr/bin/tini", "--"]
+# Node registers SIGTERM/SIGINT handlers in src/index.ts, so no init wrapper
+# is required; the process is the only child of PID 1.
 CMD ["node", "dist/index.js"]

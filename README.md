@@ -55,7 +55,7 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
 ├── docker-compose.yml          # two services + named volume + healthchecks
 ├── .env.example                # every tunable, safe defaults, MOCK_MODE=false last
 ├── backend/
-│   ├── Dockerfile              # node:22-bookworm-slim, native build, non-root
+│   ├── Dockerfile              # node:22-bookworm build, slim runtime, non-root
 │   ├── src/
 │   │   ├── index.ts            # Fastify, REST, SSE hub, poller scheduler
 │   │   ├── db.ts               # SQLite schema, upserts, retention, change bus
@@ -202,7 +202,9 @@ Dockhand builds a Compose stack from a Git repository. The exact labels vary sli
    ```
    Do **not** commit `.env` — only `.env.example` is tracked.
 
-2. **Prepare the host.** On the Docker host, confirm Dockhand can reach GitHub (SSH deploy key or a PAT for private repos) and that port `8085` is free.
+2. **Prepare the host.** On the Docker host, confirm Dockhand can reach GitHub (SSH deploy key or a PAT for private repos), the Docker registry (base images), the npm registry, and GitHub releases (better-sqlite3 prebuilt binaries). Port `8085` must be free.
+
+   The compose file deliberately names **no images**: both services are built locally by Dockhand, so no Docker Hub repository or `docker login` is involved. Do not add `image:` back unless you intend to push and pull from a registry.
 
 3. **Create the stack in Dockhand.**
    - *Stacks → Add stack → Git repository.*
@@ -235,10 +237,12 @@ Dockhand builds a Compose stack from a Git repository. The exact labels vary sli
 
 | Symptom | Check |
 | --- | --- |
+| `pull access denied for gudai-darri-ops-backend` | The compose file used to name images. It no longer does, so Compose builds locally; pull the latest commit and redeploy. |
+| `apt-get ... exit code 100` during build | The Dockerfile no longer calls `apt-get`. Pull the latest commit; the build stage is `node:22-bookworm`, which already includes the toolchain. |
 | `frontend` starts before API is ready | `depends_on` healthcheck handles it; confirm `docker inspect gd-ops-backend` is `healthy`. |
 | HUD shows `RECONNECTING` forever | `curl -N http://127.0.0.1:8085/api/stream`; if it hangs after `retry: 3000` and no `event: state`, nginx buffering or a middle proxy is at fault. |
 | Feed pill is `STALE`/`ERROR` | Hover for `lastError`; upstream sites block non-browser user agents or change markup. Scrapers are best-effort. |
-| `better-sqlite3` build error | Build on `node:22-bookworm-slim` (the Dockerfile installs `python3 make g++`). |
+| `better-sqlite3` build error | Build on `node:22-bookworm` (the Dockerfile uses the full image, which already has the toolchain; no `apt-get` is needed). |
 | No aircraft | ADS-B coverage in the Pilbara is terrestrial and sparse at low altitude; an empty scope is normal outside FIFO banks. |
 
 ---
