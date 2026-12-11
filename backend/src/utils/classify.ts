@@ -45,23 +45,22 @@ export function severityFromCap(
   text: string
 ): Severity {
   let level: Severity = 'info';
-  switch ((capSeverity ?? '').toLowerCase()) {
-    case 'extreme':
-      level = 'emergency';
-      break;
-    case 'severe':
-      level = 'watch';
-      break;
-    case 'moderate':
-      level = 'advisory';
-      break;
-    case 'minor':
-      level = 'info';
-      break;
-    default:
-      break;
+  const severity = (capSeverity ?? '').toLowerCase();
+  const urgencyText = (urgency ?? '').toLowerCase();
+  if (severity.startsWith('extreme')) {
+    level = 'emergency';
+  } else if (severity.startsWith('severe')) {
+    level = 'watch';
+  } else if (severity.startsWith('moderate')) {
+    level = 'advisory';
+  } else if (severity.startsWith('minor')) {
+    level = 'info';
   }
-  if ((urgency ?? '').toLowerCase() === 'immediate' && level === 'info') {
+  // "All clear" / "Past - no action required" publications are informational
+  // even when the CAP severity is still Moderate.
+  if (urgencyText.includes('past') || /all clear/i.test(text)) {
+    level = 'info';
+  } else if (urgencyText.includes('immediate') && level === 'info') {
     level = 'advisory';
   }
   return severityFromText(text, level);

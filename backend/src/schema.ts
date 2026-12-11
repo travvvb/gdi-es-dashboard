@@ -11,7 +11,6 @@ export type Severity = 'info' | 'advisory' | 'watch' | 'emergency';
 
 export type IncidentSource =
   | 'emergency_wa'
-  | 'shire_east_pilbara'
   | 'main_roads_wa'
   | 'bom_warning';
 
@@ -44,6 +43,13 @@ export type OperatorCategory =
   | 'commercial_fifo'
   | 'unknown';
 
+/** One observed ADS-B position in an aircraft's recent track. */
+export interface AircraftTrackPoint {
+  lat: number;
+  lon: number;
+  seenAt: string; // ISO-8601 UTC
+}
+
 export interface RescueAircraft {
   icao24: string;
   callsign: string;
@@ -66,6 +72,11 @@ export interface RescueAircraft {
    * Position/heading/altitude are the last known values.
    */
   isStaleLastKnown: boolean;
+  /**
+   * Recent observed positions, oldest first, for drawing the aircraft's tail.
+   * Bounded by FLIGHT_TRAIL_MIN (default 20 minutes).
+   */
+  trail: AircraftTrackPoint[];
   lastSeenAt: string; // ISO-8601 UTC
 }
 

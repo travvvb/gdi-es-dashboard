@@ -7,7 +7,6 @@ export type Severity = 'info' | 'advisory' | 'watch' | 'emergency';
 
 export type IncidentSource =
   | 'emergency_wa'
-  | 'shire_east_pilbara'
   | 'main_roads_wa'
   | 'bom_warning';
 
@@ -39,6 +38,13 @@ export type OperatorCategory =
   | 'commercial_fifo'
   | 'unknown';
 
+/** One observed ADS-B position in an aircraft's recent track. */
+export interface AircraftTrackPoint {
+  lat: number;
+  lon: number;
+  seenAt: string;
+}
+
 export interface RescueAircraft {
   icao24: string;
   callsign: string;
@@ -56,6 +62,8 @@ export interface RescueAircraft {
   bearingToYkddDeg: number;
   isInboundToYkdd: boolean;
   isStaleLastKnown: boolean;
+  /** Recent observed positions, oldest first. */
+  trail: AircraftTrackPoint[];
   lastSeenAt: string;
 }
 
@@ -126,7 +134,7 @@ export interface DashboardState {
 /* ----------------------------- UI-only types ----------------------------- */
 
 export interface EntityRef {
-  kind: 'aircraft' | 'incident' | 'station';
+  kind: 'aircraft' | 'incident' | 'station' | 'airstrip';
   id: string;
 }
 
@@ -143,5 +151,6 @@ export interface LayerState {
   satellite: boolean;
   rings: boolean;
   warnings: boolean;
+  airstrips: boolean;
   traffic: TrafficFilter;
 }

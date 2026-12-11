@@ -185,6 +185,7 @@ export function parseAdsbResponse(data: AdsbResponse, seenAt = new Date()): Resc
         verticalRateFpm,
       }),
       isStaleLastKnown: false,
+      trail: [],
       lastSeenAt: iso,
     });
   }

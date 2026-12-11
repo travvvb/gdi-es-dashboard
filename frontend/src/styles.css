@@ -1508,6 +1508,12 @@ a.movement-row:hover {
   border-radius: 0;
 }
 
+.swatch-strip {
+  border-radius: 0;
+  border-color: var(--text-dim);
+  transform: rotate(45deg) scale(0.8);
+}
+
 .segmented {
   display: flex;
   border: 1px solid var(--line);
@@ -1999,6 +2005,51 @@ a.movement-row:hover {
   border-radius: 2px;
   padding: 0 3px;
   white-space: nowrap;
+}
+
+/* Airstrips ------------------------------------------------------------- */
+
+.airstrip-marker {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: 0.82;
+}
+
+.airstrip-dot {
+  width: 5px;
+  height: 5px;
+  border: 1px solid #64748b;
+  background: #0b1220;
+  transform: rotate(45deg);
+}
+
+.airstrip-label {
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+  background: rgba(6, 10, 16, 0.62);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 2px;
+  padding: 0 2px;
+  white-space: nowrap;
+}
+
+.airstrip-marker.is-selected {
+  opacity: 1;
+}
+
+.airstrip-marker.is-selected .airstrip-dot {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
+}
+
+.airstrip-marker.is-selected .airstrip-label {
+  color: var(--cyan);
+  border-color: rgba(56, 189, 248, 0.5);
 }
 
 /* ============================== Boot state =============================== */

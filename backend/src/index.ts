@@ -22,8 +22,8 @@ import {
 import { startMockMode } from './mock';
 import { pollEmergencyFeeds } from './workers/emergencyWa';
 import { pollFlights } from './workers/flights';
+import { pollRoads } from './workers/roadsScraper';
 import { pollSchedule } from './workers/schedule';
-import { pollShireAndRoads } from './workers/shireScraper';
 import { pollWeather } from './workers/weather';
 
 type PollFn = (log: FastifyBaseLogger) => Promise<void>;
@@ -209,7 +209,7 @@ async function main(): Promise<void> {
     pollers.push(
       startPoller('emergency', config.emergency.pollSec, pollEmergencyFeeds, 2_500, app.log)
     );
-    pollers.push(startPoller('shire', config.shire.pollSec, pollShireAndRoads, 4_000, app.log));
+    pollers.push(startPoller('roads', config.roads.pollSec, pollRoads, 4_000, app.log));
     if (config.schedule.enabled) {
       pollers.push(
         startPoller('schedule', config.schedule.pollSec, pollSchedule, 6_000, app.log)

@@ -15,7 +15,6 @@ const SHORT_LABEL: Record<string, string> = {
   emergency_wa: 'EMERG WA',
   bom_warning: 'BOM WARN',
   bom_weather: 'METAR',
-  shire_east_pilbara: 'SHIRE',
   main_roads_wa: 'MAIN ROADS',
   flightaware_schedule: 'FLT SCHED',
 };

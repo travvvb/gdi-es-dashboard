@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config';
 import type {
+  AircraftTrackPoint,
   AirportMovement,
   DashboardState,
   FeedHealth,
@@ -67,6 +68,15 @@ CREATE TABLE IF NOT EXISTS aircraft (
   last_live_at       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_aircraft_last_live ON aircraft (last_live_at);
+
+CREATE TABLE IF NOT EXISTS aircraft_tracks (
+  icao24  TEXT NOT NULL,
+  seen_at TEXT NOT NULL,
+  lat     REAL NOT NULL,
+  lon     REAL NOT NULL,
+  PRIMARY KEY (icao24, seen_at)
+);
+CREATE INDEX IF NOT EXISTS idx_aircraft_tracks_seen ON aircraft_tracks (seen_at);
 
 CREATE TABLE IF NOT EXISTS weather (
   station_id      TEXT PRIMARY KEY,
@@ -276,6 +286,13 @@ export function upsertIncidents(
 
 /* -------------------------------- Aircraft -------------------------------- */
 
+interface AircraftTrackRow {
+  icao24: string;
+  seen_at: string;
+  lat: number;
+  lon: number;
+}
+
 interface AircraftRow {
   icao24: string;
   callsign: string;
@@ -296,7 +313,10 @@ interface AircraftRow {
   last_seen_at: string;
 }
 
-function mapAircraft(row: AircraftRow): RescueAircraft {
+function mapAircraft(
+  row: AircraftRow,
+  trail: AircraftTrackPoint[] = []
+): RescueAircraft {
   return {
     icao24: row.icao24,
     callsign: row.callsign,
@@ -314,6 +334,7 @@ function mapAircraft(row: AircraftRow): RescueAircraft {
     bearingToYkddDeg: Math.round(row.bearing_deg * 10) / 10,
     isInboundToYkdd: row.is_inbound === 1,
     isStaleLastKnown: row.is_stale === 1,
+    trail,
     lastSeenAt: row.last_seen_at,
   };
 }
@@ -348,6 +369,14 @@ ON CONFLICT(icao24) DO UPDATE SET
   last_live_at       = MAX(aircraft.last_live_at, excluded.last_live_at)
 `;
 
+const INSERT_TRACK_SQL = `
+INSERT INTO aircraft_tracks (icao24, seen_at, lat, lon)
+VALUES (@icao24, @seenAt, @lat, @lon)
+ON CONFLICT(icao24, seen_at) DO UPDATE SET lat = excluded.lat, lon = excluded.lon
+`;
+
+const DELETE_OLD_TRACKS_SQL = 'DELETE FROM aircraft_tracks WHERE seen_at < ?';
+
 /**
  * Persist the current live picture and apply the 10-minute LAST KNOWN rule.
  *
@@ -357,13 +386,18 @@ ON CONFLICT(icao24) DO UPDATE SET
 export function syncAircraft(live: RescueAircraft[], pollStartedAt: string): number {
   const db = getDb();
   const upsert = stmt(UPSERT_AIRCRAFT_SQL);
+  const insertTrack = stmt(INSERT_TRACK_SQL);
   const markStale = stmt(
     'UPDATE aircraft SET is_stale = 1 WHERE is_stale = 0 AND last_live_at < ?'
   );
   const retentionCutoff = new Date(
     Date.now() - config.flight.retentionMin * 60_000
   ).toISOString();
+  const trailCutoff = new Date(
+    Date.now() - config.flight.trailMin * 60_000
+  ).toISOString();
   const prune = stmt('DELETE FROM aircraft WHERE last_live_at < ?');
+  const pruneTracks = stmt(DELETE_OLD_TRACKS_SQL);
 
   const run = db.transaction((items: RescueAircraft[]) => {
     for (const ac of items) {
@@ -386,9 +420,26 @@ export function syncAircraft(live: RescueAircraft[], pollStartedAt: string): num
         isStale: ac.isStaleLastKnown ? 1 : 0,
         lastSeenAt: ac.lastSeenAt,
       });
+      insertTrack.run({
+        icao24: ac.icao24,
+        seenAt: ac.lastSeenAt,
+        lat: ac.lat,
+        lon: ac.lon,
+      });
+      // A provider may already supply a recent trail (used by mock mode);
+      // persist it too so the tail survives a snapshot reload.
+      for (const point of ac.trail) {
+        insertTrack.run({
+          icao24: ac.icao24,
+          seenAt: point.seenAt,
+          lat: point.lat,
+          lon: point.lon,
+        });
+      }
     }
     markStale.run(pollStartedAt);
     prune.run(retentionCutoff);
+    pruneTracks.run(trailCutoff);
   });
   run(live);
   notifyChange();
@@ -671,17 +722,33 @@ export function getState(): DashboardState {
     stmt('SELECT * FROM incidents ORDER BY issued_at DESC LIMIT 250').all() as IncidentRow[]
   ).map(mapIncident);
 
+  const trailCutoff = new Date(
+    Date.now() - config.flight.trailMin * 60_000
+  ).toISOString();
+  const trackRows = stmt(
+    `SELECT icao24, seen_at, lat, lon FROM aircraft_tracks
+     WHERE seen_at >= ? ORDER BY icao24 ASC, seen_at ASC`
+  ).all(trailCutoff) as AircraftTrackRow[];
+  const trails = new Map<string, AircraftTrackPoint[]>();
+  for (const track of trackRows) {
+    const list = trails.get(track.icao24) ?? [];
+    list.push({ lat: track.lat, lon: track.lon, seenAt: track.seen_at });
+    trails.set(track.icao24, list);
+  }
+
   const aircraft = (
     stmt(
       `SELECT * FROM aircraft
        ORDER BY is_priority_rescue DESC, is_inbound DESC, distance_km ASC`
     ).all() as AircraftRow[]
-  ).map(mapAircraft);
+  ).map((row) => mapAircraft(row, trails.get(row.icao24) ?? []));
 
   const weather = (
     stmt('SELECT * FROM weather').all() as WeatherRow[]
   ).map(mapWeather);
   weather.sort((a, b) => {
+    if (a.stationId === config.ykdd.icao) return -1;
+    if (b.stationId === config.ykdd.icao) return 1;
     if (a.stationId === config.ynwn.icao) return -1;
     if (b.stationId === config.ynwn.icao) return 1;
     return a.stationId.localeCompare(b.stationId);
@@ -712,6 +779,9 @@ export function pruneAll(): {
   const aircraftCutoff = new Date(
     Date.now() - config.flight.retentionMin * 60_000
   ).toISOString();
+  const trailCutoff = new Date(
+    Date.now() - config.flight.trailMin * 60_000
+  ).toISOString();
   const movementCutoff = new Date(Date.now() - 12 * 3_600_000).toISOString();
 
   const incidents = stmt('DELETE FROM incidents WHERE last_seen_at < ?').run(
@@ -720,6 +790,7 @@ export function pruneAll(): {
   const aircraft = stmt('DELETE FROM aircraft WHERE last_live_at < ?').run(
     aircraftCutoff
   ).changes;
+  stmt(DELETE_OLD_TRACKS_SQL).run(trailCutoff);
   const movements = stmt('DELETE FROM movements WHERE scheduled_at < ?').run(
     movementCutoff
   ).changes;

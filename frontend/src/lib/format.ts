@@ -133,7 +133,6 @@ export const CATEGORY_LABEL: Record<IncidentCategory, string> = {
 
 export const SOURCE_LABEL: Record<IncidentSource, string> = {
   emergency_wa: 'EMERGENCY WA',
-  shire_east_pilbara: 'SHIRE E. PILBARA',
   main_roads_wa: 'MAIN ROADS WA',
   bom_warning: 'BOM WARNING',
 };

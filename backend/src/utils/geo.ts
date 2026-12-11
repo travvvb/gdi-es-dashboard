@@ -260,6 +260,48 @@ export function mentionsPilbara(text: string | null | undefined): boolean {
 /* Geometry utilities                                                  */
 /* ------------------------------------------------------------------ */
 
+/** Ray-casting test for a GeoJSON linear ring ([lon, lat] positions). */
+function pointInRing(point: LatLon, ring: Position[]): boolean {
+  if (ring.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    const xi = Number(ring[i][0]);
+    const yi = Number(ring[i][1]);
+    const xj = Number(ring[j][0]);
+    const yj = Number(ring[j][1]);
+    if (![xi, yi, xj, yj].every(Number.isFinite)) continue;
+    const crosses =
+      yi > point.lat !== yj > point.lat &&
+      point.lon < ((xj - xi) * (point.lat - yi)) / (yj - yi) + xi;
+    if (crosses) inside = !inside;
+  }
+  return inside;
+}
+
+/** True when a point falls inside a Polygon/MultiPolygon (holes respected). */
+export function geometryContainsPoint(
+  geometry: Geometry | null,
+  point: LatLon
+): boolean {
+  if (!geometry) return false;
+  if (geometry.type === 'GeometryCollection') {
+    return geometry.geometries.some((child) => geometryContainsPoint(child, point));
+  }
+  if (geometry.type === 'Polygon') {
+    const [outer, ...holes] = geometry.coordinates;
+    if (!outer || !pointInRing(point, outer)) return false;
+    return !holes.some((hole) => pointInRing(point, hole));
+  }
+  if (geometry.type === 'MultiPolygon') {
+    return geometry.coordinates.some((polygon) => {
+      const [outer, ...holes] = polygon;
+      if (!outer || !pointInRing(point, outer)) return false;
+      return !holes.some((hole) => pointInRing(point, hole));
+    });
+  }
+  return false;
+}
+
 function collectPositions(coords: unknown, out: Position[]): void {
   if (!Array.isArray(coords)) return;
   if (
@@ -310,6 +352,9 @@ export function distanceToGeometryKm(
       .filter((d): d is number => d !== null);
     return distances.length ? Math.min(...distances) : null;
   }
+  // A large warning polygon can contain YKDD while every vertex is far away.
+  // Treat containment as zero distance so in-scope incidents are never hidden.
+  if (geometryContainsPoint(geometry, center)) return 0;
   const positions: Position[] = [];
   collectPositions((geometry as { coordinates?: unknown }).coordinates, positions);
   if (positions.length === 0) {

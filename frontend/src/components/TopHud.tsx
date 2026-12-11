@@ -34,7 +34,10 @@ function Counter({
 export function TopHud({ state, connected }: TopHudProps) {
   const now = useNow(1000);
   const date = new Date(now);
+  const ykdd = state?.weather.find((station) => station.stationId === 'YKDD') ?? null;
   const ynwn = state?.weather.find((station) => station.stationId === 'YNWN') ?? null;
+  // Prefer the on-aerodrome METAR; Newman is the fallback reference.
+  const wx = ykdd ?? ynwn;
 
   const emergency = state?.incidents.filter((i) => i.severity === 'emergency').length ?? 0;
   const watch = state?.incidents.filter((i) => i.severity === 'watch').length ?? 0;
@@ -42,9 +45,7 @@ export function TopHud({ state, connected }: TopHudProps) {
   const inbound = state?.aircraft.filter((a) => a.isInboundToYkdd).length ?? 0;
 
   const windRotation =
-    ynwn?.windDirDeg === null || ynwn?.windDirDeg === undefined
-      ? 0
-      : ynwn.windDirDeg + 180;
+    wx?.windDirDeg === null || wx?.windDirDeg === undefined ? 0 : wx.windDirDeg + 180;
 
   return (
     <header className="hud">
@@ -73,46 +74,42 @@ export function TopHud({ state, connected }: TopHudProps) {
           <div className="clock-time">{fmtClock(date, 'Australia/Perth')}</div>
           <div className="clock-date">{fmtDateShort(date, 'Australia/Perth')}</div>
         </div>
-        <div className="clock-rule" />
-        <div className="clock">
-          <div className="clock-tz">UTC</div>
-          <div className="clock-time is-dim">{fmtClock(date, 'UTC')}</div>
-          <div className="clock-date">{fmtDateShort(date, 'UTC')}</div>
-        </div>
       </div>
 
       <div className="hud-weather">
-        {ynwn ? (
+        {wx ? (
           <div
             className="wx-pill"
-            title={`${ynwn.stationId} ${ynwn.flightCategory}${ynwn.rawMetar ? ` — ${ynwn.rawMetar}` : ''}`}
+            title={`${wx.stationId} ${wx.flightCategory}${wx.rawMetar ? ` — ${wx.rawMetar}` : ''}`}
           >
             <div className="wx-wind">
               <svg viewBox="0 0 24 24" style={{ transform: `rotate(${windRotation}deg)` }}>
                 <path d="M12 3v17M12 3l-4.5 6.5M12 3l4.5 6.5" />
               </svg>
               <span>
-                {fmtDeg(ynwn.windDirDeg)} {fmtKt(ynwn.windSpeedKt)}
+                {fmtDeg(wx.windDirDeg)} {fmtKt(wx.windSpeedKt)}
               </span>
             </div>
             <div className="wx-main">
               <span className="wx-temp">
-                {ynwn.tempC === null ? '—' : `${Math.round(ynwn.tempC)}°`}
+                {wx.tempC === null ? '—' : `${Math.round(wx.tempC)}°`}
               </span>
-              <span className="wx-station">YNWN NEWMAN</span>
+              <span className="wx-station">
+                {wx.stationId} {wx.stationId === 'YKDD' ? 'GUDAI-DARRI' : 'NEWMAN'}
+              </span>
             </div>
             <div className="wx-meta">
-              <span>{fmtQnh(ynwn.qnhHpa)}</span>
+              <span>{fmtQnh(wx.qnhHpa)}</span>
               <span
                 className="wx-cat"
-                style={{ color: categoryColor(ynwn.flightCategory) }}
+                style={{ color: categoryColor(wx.flightCategory) }}
               >
-                {ynwn.flightCategory}
+                {wx.flightCategory}
               </span>
             </div>
           </div>
         ) : (
-          <div className="wx-pill is-empty">YNWN // NO METAR</div>
+          <div className="wx-pill is-empty">YKDD // NO METAR</div>
         )}
       </div>
 

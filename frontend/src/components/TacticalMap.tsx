@@ -17,9 +17,12 @@ import {
   SEVERITY_LABEL,
 } from '../lib/format';
 import {
+  AIRSTRIPS,
+  bearingDeg,
   circlePolygon,
   destinationPoint,
   geometryAnchor,
+  haversineKm,
   runwayEndpoints,
   WEATHER_STATIONS,
   YKDD,
@@ -108,6 +111,14 @@ const SEVERITY_COLOR_EXPR = [
   SEVERITY_COLOR.info,
 ] as unknown as maplibregl.ExpressionSpecification;
 
+const TRAIL_COLOR_EXPR = [
+  'match',
+  ['get', 'priority'],
+  1,
+  '#F87171',
+  '#94A3B8',
+] as unknown as maplibregl.ExpressionSpecification;
+
 interface AircraftEntry {
   marker: maplibregl.Marker;
   el: HTMLDivElement;
@@ -174,6 +185,7 @@ export function TacticalMap({
   const acMarkers = useRef(new Map<string, AircraftEntry>());
   const incidentMarkers = useRef(new Map<string, SimpleMarkerEntry>());
   const stationMarkers = useRef(new Map<string, SimpleMarkerEntry>());
+  const airstripMarkers = useRef(new Map<string, SimpleMarkerEntry>());
   const ringLabels = useRef<HTMLDivElement[]>([]);
   const staticMarkers = useRef<maplibregl.Marker[]>([]);
 
@@ -288,6 +300,7 @@ export function TacticalMap({
       site.append(cross, siteLabel);
       site.addEventListener('click', (event) => {
         event.stopPropagation();
+        selectRef.current({ kind: 'station', id: 'YKDD' });
         map.flyTo({ center: [YKDD.lon, YKDD.lat], zoom: 9.2, duration: 1200 });
       });
       staticMarkers.current.push(
@@ -295,6 +308,29 @@ export function TacticalMap({
           .setLngLat([YKDD.lon, YKDD.lat])
           .addTo(map)
       );
+
+      /* Other airstrips inside the 150 km ring ---------------------------- */
+      for (const strip of AIRSTRIPS) {
+        const el = document.createElement('div');
+        el.className = 'airstrip-marker';
+        const dot = document.createElement('span');
+        dot.className = 'airstrip-dot';
+        const label = document.createElement('span');
+        label.className = 'airstrip-label';
+        label.textContent = strip.ident;
+        el.append(dot, label);
+        const distance = Math.round(haversineKm(YKDD, strip));
+        const bearing = Math.round(bearingDeg(YKDD, strip));
+        el.title = `${strip.ident} · ${strip.name} · ${distance} km / ${bearing}° from YKDD`;
+        el.addEventListener('click', (event) => {
+          event.stopPropagation();
+          selectRef.current({ kind: 'airstrip', id: strip.ident });
+        });
+        const marker = new maplibregl.Marker({ element: el, anchor: 'left' })
+          .setLngLat([strip.lon, strip.lat])
+          .addTo(map);
+        airstripMarkers.current.set(strip.ident, { marker, el });
+      }
 
       /* Incident polygons ------------------------------------------------- */
       map.addSource('incidents', { type: 'geojson', data: EMPTY_FC });
@@ -316,6 +352,19 @@ export function TacticalMap({
           'line-width': 1.4,
           'line-opacity': 0.8,
           'line-dasharray': [2, 2],
+        },
+      });
+
+      /* Aircraft trails (recent observed track) --------------------------- */
+      map.addSource('trails', { type: 'geojson', data: EMPTY_FC });
+      map.addLayer({
+        id: 'trails-line',
+        type: 'line',
+        source: 'trails',
+        paint: {
+          'line-color': TRAIL_COLOR_EXPR,
+          'line-width': 1.4,
+          'line-opacity': 0.5,
         },
       });
 
@@ -369,6 +418,8 @@ export function TacticalMap({
       incidentMarkers.current.clear();
       for (const entry of stationMarkers.current.values()) entry.marker.remove();
       stationMarkers.current.clear();
+      for (const entry of airstripMarkers.current.values()) entry.marker.remove();
+      airstripMarkers.current.clear();
       for (const marker of staticMarkers.current) marker.remove();
       staticMarkers.current = [];
       ringLabels.current = [];
@@ -396,6 +447,19 @@ export function TacticalMap({
       label.style.display = layers.rings ? '' : 'none';
     }
   }, [ready, layers.rings]);
+
+  /* ------------------------------- airstrips ------------------------------- */
+
+  useEffect(() => {
+    if (!ready) return;
+    for (const [id, entry] of airstripMarkers.current) {
+      entry.el.style.display = layers.airstrips ? '' : 'none';
+      entry.el.classList.toggle(
+        'is-selected',
+        selection?.kind === 'airstrip' && selection.id === id
+      );
+    }
+  }, [ready, layers.airstrips, selection]);
 
   /* -------------------------------- incidents ------------------------------ */
 
@@ -575,6 +639,36 @@ export function TacticalMap({
       type: 'FeatureCollection',
       features: vectorFeatures,
     } as FeatureCollection<LineString>);
+
+    const trailFeatures = visible
+      .map((ac) => {
+        const coords: [number, number][] = ac.trail.map((point) => [
+          point.lon,
+          point.lat,
+        ]);
+        const last = coords[coords.length - 1];
+        if (!last || last[0] !== ac.lon || last[1] !== ac.lat) {
+          coords.push([ac.lon, ac.lat]);
+        }
+        if (coords.length < 2) return null;
+        return {
+          type: 'Feature' as const,
+          properties: {
+            priority: ac.isPriorityRescue || ac.isInboundToYkdd ? 1 : 0,
+          },
+          geometry: {
+            type: 'LineString' as const,
+            coordinates: coords,
+          } satisfies LineString,
+        };
+      })
+      .filter((feature): feature is NonNullable<typeof feature> => feature !== null);
+
+    const trailSource = map.getSource('trails') as maplibregl.GeoJSONSource | undefined;
+    trailSource?.setData({
+      type: 'FeatureCollection',
+      features: trailFeatures,
+    } as FeatureCollection<LineString>);
   }, [ready, state, layers.traffic, selection]);
 
   /* --------------------------------- weather ------------------------------- */
@@ -585,6 +679,9 @@ export function TacticalMap({
 
     const seen = new Set<string>();
     for (const station of state.weather) {
+      // YKDD's own METAR is represented by the airfield marker instead of a
+      // second pin at the same coordinates.
+      if (station.stationId === 'YKDD') continue;
       const coords = WEATHER_STATIONS[station.stationId];
       if (!coords) continue;
       seen.add(station.stationId);
@@ -666,6 +763,14 @@ export function TacticalMap({
           >
             <span className="layer-swatch swatch-ring" />
             RANGE RINGS
+          </button>
+          <button
+            type="button"
+            className={`layer-btn ${layers.airstrips ? 'is-on' : ''}`}
+            onClick={() => onLayersChange({ airstrips: !layers.airstrips })}
+          >
+            <span className="layer-swatch swatch-strip" />
+            AIRSTRIPS
           </button>
           <button
             type="button"

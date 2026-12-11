@@ -61,11 +61,20 @@ export const config = {
     lon: 119.803,
   },
 
-  weatherStations: envList('WEATHER_STATIONS', ['YNWN', 'YPPD', 'YTEF']),
+  weatherStations: envList('WEATHER_STATIONS', [
+    'YKDD',
+    'YBRY',
+    'YCHK',
+    'YNWN',
+    'YPPD',
+    'YTEF',
+  ]),
 
   flight: {
     pollSec: envNumber('FLIGHT_POLL_SEC', 15),
     retentionMin: envNumber('FLIGHT_RETENTION_MIN', 10),
+    /** How much recent track history is kept for the aircraft tail, minutes. */
+    trailMin: envNumber('FLIGHT_TRAIL_MIN', 20),
     /** Operational scope radius around YKDD, kilometres. */
     radiusKm: envNumber('FLIGHT_RADIUS_KM', 150),
     timeoutMs: envNumber('FLIGHT_API_TIMEOUT_MS', 12000),
@@ -83,7 +92,16 @@ export const config = {
 
   emergency: {
     pollSec: envNumber('EMERGENCY_POLL_SEC', 180),
-    feedUrl: envString('EMERGENCY_WA_FEED_URL', ''),
+    /** Emergency WA public JSON API (incidents + warnings). */
+    incidentsUrl: envString(
+      'EMERGENCY_WA_INCIDENTS_URL',
+      'https://api.emergency.wa.gov.au/v1/incidents'
+    ),
+    warningsUrl: envString(
+      'EMERGENCY_WA_WARNINGS_URL',
+      'https://api.emergency.wa.gov.au/v1/warnings'
+    ),
+    /** Optional BoM CAP/RSS warning feed. */
     bomFeedUrl: envString(
       'BOM_WA_WARNINGS_FEED_URL',
       'https://www.bom.gov.au/fwo/IDZ00060.warnings_wa.xml'
@@ -93,16 +111,14 @@ export const config = {
     maxDistanceKm: envNumber('EMERGENCY_MAX_DISTANCE_KM', 300),
   },
 
-  shire: {
-    pollSec: envNumber('SHIRE_POLL_SEC', 900),
-    shireUrl: envString('SHIRE_URL', 'https://www.eastpilbara.wa.gov.au/'),
+  roads: {
+    pollSec: envNumber('ROADS_POLL_SEC', 900),
+    /** Main Roads WA WebEOC road incidents (public ArcGIS feature service). */
     mainRoadsUrl: envString(
       'MAIN_ROADS_URL',
-      'https://www.mainroads.wa.gov.au/traffic-travel/road-information/travel-map/'
+      'https://services2.arcgis.com/cHGEnmsJ165IBJRM/arcgis/rest/services/WebEoc_RoadIncidents/FeatureServer/1/query'
     ),
-    shireSelector: envString('SHIRE_SELECTOR', ''),
-    mainRoadsSelector: envString('MAIN_ROADS_SELECTOR', ''),
-    timeoutMs: envNumber('SHIRE_FETCH_TIMEOUT_MS', 20000),
+    timeoutMs: envNumber('ROADS_FETCH_TIMEOUT_MS', 20000),
   },
 
   weather: {
@@ -110,6 +126,14 @@ export const config = {
     urlTemplate: envString(
       'WEATHER_URL',
       'https://aviationweather.gov/api/data/metar?ids={ids}&format=json&hours=2'
+    ),
+    /**
+     * Per-station raw METAR fallback. The public VATSIM mirror carries the
+     * Australian ADACS reports (including YKDD) that aviationweather.gov omits.
+     */
+    fallbackUrlTemplate: envString(
+      'WEATHER_FALLBACK_URL',
+      'https://metar.vatsim.net/{id}'
     ),
     timeoutMs: envNumber('WEATHER_FETCH_TIMEOUT_MS', 15000),
   },

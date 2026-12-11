@@ -2,13 +2,15 @@
 
 Self-hosted tactical situational awareness dashboard for **Gudai-Darri / Koodaideri Mine Airport (YKDD)**, East Pilbara, Western Australia.
 
-One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA, Shire and Main Roads feeds into SQLite, and a React/MapLibre frontend that streams the tactical picture over SSE. Built to be deployed from GitHub into Dockhand (Docker Compose) and exposed through a Cloudflare Tunnel with Cloudflare Access in front.
+One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA and Main Roads feeds into SQLite, and a React/MapLibre frontend that streams the tactical picture over SSE. Built to be deployed from GitHub into Dockhand (Docker Compose) and exposed through a Cloudflare Tunnel with Cloudflare Access in front.
 
 ```
  Anchors      YKDD  -22.5043, 119.0768   RWY 12/30   rings 10 / 50 / 150 km
- Reference    YNWN  Newman Airport -23.4178, 119.8030
- Clocks       AWST (UTC+8) and UTC, live
+ Weather      YKDD METAR on-aerodrome; YNWN Newman as regional fallback
+ Clock        AWST (UTC+8), live
  Retention    Lost ADS-B targets stay as LAST KNOWN for 10 minutes
+ Track        20 minutes of recent ADS-B positions drawn as an aircraft tail
+ Airstrips    All registered strips within the 150 km ring
 ```
 
 ---
@@ -36,8 +38,8 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
                     │  workers:                            │
                     │   flights      15 s  airplanes.live  │
                     │   emergency   180 s  Emergency WA/BoM│
-                    │   shire/roads 900 s  SHA-256 hashing │
-                    │   weather     600 s  aviationweather │
+                    │   roads       900 s  Main Roads WA   │
+                    │   weather     600 s  AWC + VATSIM    │
                     │   schedule    300 s  FlightAware     │
                     │                                      │
                     │  SQLite WAL ── volume gd_ops_data    │
@@ -63,7 +65,7 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
 │   │   ├── schema.ts           # shared data contracts (source of truth)
 │   │   ├── config.ts           # env parsing + defaults
 │   │   ├── mock.ts             # deterministic simulated Pilbara picture
-│   │   ├── workers/            # flights, emergencyWa, shireScraper, weather, schedule
+│   │   ├── workers/            # flights, emergencyWa, roadsScraper, weather, schedule
 │   │   └── utils/              # geo, metar, classify, http, hash
 │   └── tsconfig.json           # CommonJS output (better-sqlite3 friendly)
 └── frontend/
@@ -85,8 +87,8 @@ Defined once in [`backend/src/schema.ts`](backend/src/schema.ts) and mirrored in
 
 | Type | Purpose |
 | --- | --- |
-| `OpsIncident` | Regional alert/notice. `severity: info \| advisory \| watch \| emergency`, optional GeoJSON `geometry`, `source` (`emergency_wa`, `shire_east_pilbara`, `main_roads_wa`, `bom_warning`), `category`, `issuedAt`, `updatedAt`, `url`. |
-| `RescueAircraft` | ADS-B track: identity, `operatorCategory`, `isPriorityRescue`, position, altitude/speed/vertical rate/heading, `distanceToYkddKm`, `bearingToYkddDeg`, `isInboundToYkdd`, `isStaleLastKnown`, `lastSeenAt`. |
+| `OpsIncident` | Regional alert/notice. `severity: info \| advisory \| watch \| emergency`, optional GeoJSON `geometry`, `source` (`emergency_wa`, `main_roads_wa`, `bom_warning`), `category`, `issuedAt`, `updatedAt`, `url`. |
+| `RescueAircraft` | ADS-B track: identity, `operatorCategory`, `isPriorityRescue`, position, altitude/speed/vertical rate/heading, `distanceToYkddKm`, `bearingToYkddDeg`, `isInboundToYkdd`, `isStaleLastKnown`, `trail` (recent observed positions), `lastSeenAt`. |
 | `WeatherTelemetry` | Parsed METAR: temp, dewpoint, wind, gusts, visibility, QNH, `flightCategory` (`VFR/MVFR/IFR/LIFR/UNKNOWN`), raw METAR. |
 | `AirportMovement` | Scheduled YKDD movement: `direction` (`arrival`/`departure`), ident, aircraft type, counterpart aerodrome, `scheduledAt` (arrival or departure time at YKDD), `status` (`scheduled/enroute/departed/arrived/cancelled`), source URL. |
 | `FeedHealth` | Per-source `ok \| stale \| error`, last success/attempt, last error, item count. |
@@ -97,7 +99,7 @@ Defined once in [`backend/src/schema.ts`](backend/src/schema.ts) and mirrored in
 | Endpoint | Behaviour |
 | --- | --- |
 | `GET /api/state` | Full `DashboardState` snapshot, `cache-control: no-store`. |
-| `GET /api/health` | Always `200`. Body includes `status` (`ok`/`degraded`), `service`, `uptimeSec`, `mockMode`, `generatedAt`, and the seven-feed `feeds` array. Used by the container healthcheck. |
+| `GET /api/health` | Always `200`. Body includes `status` (`ok`/`degraded`), `service`, `uptimeSec`, `mockMode`, `generatedAt`, and the six-feed `feeds` array. Used by the container healthcheck. |
 | `GET /api/stream` | `text/event-stream`. Sends `retry: 3000`, an initial `event: state` frame, then `event: update` on every persisted change (debounced 250 ms). `: keep-alive` every 15 s. |
 
 ```bash
@@ -142,7 +144,7 @@ cd backend  && npx tsc -p tsconfig.json --noEmit && npm run build
 cd frontend && npx tsc -p tsconfig.json --noEmit && npm run build
 ```
 
-`MOCK_MODE=true` does **not** start the live ingest workers. It seeds five regional incidents, three METAR observations, four aircraft (an inbound RFDS PC-12, a rescue AW139, a departing FIFO Fokker 100, and one permanently stale `LAST KNOWN` target) and ticks every 5 seconds so SSE updates and movement are visible immediately.
+`MOCK_MODE=true` does **not** start the live ingest workers. It seeds four regional incidents, six METAR observations (YKDD plus the Pilbara network), four aircraft (an inbound RFDS PC-12, a rescue AW139, a departing FIFO Fokker 100, and one permanently stale `LAST KNOWN` target) and ticks every 5 seconds so SSE updates and movement are visible immediately.
 
 ---
 
@@ -173,20 +175,21 @@ All values are optional; compose supplies the defaults shown.
 | `LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error`. |
 | `FLIGHT_RADIUS_KM` | `150` | Operational scope; map rings are 10/50/150. |
 | `FLIGHT_RETENTION_MIN` | `10` | LAST KNOWN retention after transponder loss. |
+| `FLIGHT_TRAIL_MIN` | `20` | Observed track kept for the aircraft tail. |
 | `FLIGHT_POLL_SEC` | `15` | ADS-B cadence. |
 | `EMERGENCY_POLL_SEC` | `180` | Emergency WA / BoM warnings. |
-| `SHIRE_POLL_SEC` | `900` | Shire of East Pilbara + Main Roads (SHA-256 change detection). |
+| `ROADS_POLL_SEC` | `900` | Main Roads WA (SHA-256 change detection). |
 | `WEATHER_POLL_SEC` | `600` | METAR cadence. |
 | `SCHEDULE_ENABLED` | `true` | Enables the FlightAware YKDD movements worker. |
 | `SCHEDULE_POLL_SEC` | `300` | Movements board cadence. |
 | `SCHEDULE_WINDOW_HOURS` | `12` | How far ahead the movements panel looks. |
 | `SCHEDULE_AIRPORT_ICAO` | `YKDD` | Aerodrome board to scrape. |
 | `INCIDENT_EXPIRE_HOURS` | `24` | Alerts unseen for this long are pruned. |
-| `WEATHER_STATIONS` | `YNWN,YPPD,YTEF` | METAR station list. |
+| `WEATHER_STATIONS` | `YKDD,YBRY,YCHK,YNWN,YPPD,YTEF` | METAR station list. AWC is primary; VATSIM supplies YKDD, YBRY and YCHK. |
 | `FLIGHT_API_URL` / `..._FALLBACK_URL` | airplanes.live / adsb.lol | `{lat}`, `{lon}`, `{radiusNm}` substituted. |
-| `EMERGENCY_WA_FEED_URL` | *(blank)* | Optional CAP/JSON/GeoJSON feed. Blank = skip source, reported `ok` with 0 items. |
+| `EMERGENCY_WA_INCIDENTS_URL` / `..._WARNINGS_URL` | Emergency WA JSON API | Authoritative incidents and warnings feeds. |
 | `BOM_WA_WARNINGS_FEED_URL` | BoM WA XML | Parsed for CAP warnings. |
-| `SHIRE_URL`, `MAIN_ROADS_URL` | official sites | Scraped with Cheerio; selectors are env-tunable (`SHIRE_SELECTOR`, `MAIN_ROADS_SELECTOR`). |
+| `MAIN_ROADS_URL` | ArcGIS feature service | Main Roads WA WebEOC road incidents (public GeoService). |
 | `ALLOWED_ORIGINS` | *(blank)* | Only for split-origin dev; leave blank behind nginx. |
 
 > **ADS-B radius note.** The upstream APIs take a radius in nautical miles. The backend requests `ceil(150 / 1.852) = 81 NM` and then filters tracks client-side to the 150 km scope. Requesting 150 NM would pull ~278 km of traffic for no benefit.
@@ -247,7 +250,7 @@ Dockhand builds a Compose stack from a Git repository. The exact labels vary sli
 | `apt-get ... exit code 100` during build | Verify the build host has working egress (VPN/proxy/DNS); the build stage is `node:22-bookworm`, whose toolchain requires no `apt-get`. |
 | `frontend` starts before API is ready | `depends_on` healthcheck handles it; confirm `docker inspect gd-ops-backend` is `healthy`. |
 | HUD shows `RECONNECTING` forever | `curl -N http://127.0.0.1:8085/api/stream`; if it hangs after `retry: 3000` and no `event: state`, nginx buffering or a middle proxy is at fault. |
-| Feed pill is `STALE`/`ERROR` | Hover for `lastError`; upstream sites block non-browser user agents or change markup. Scrapers are best-effort. |
+| Feed pill is `STALE`/`ERROR` | Hover for `lastError`; upstream sites block non-browser user agents or change markup/fields. Integrations are best-effort. |
 | `better-sqlite3` build error | Build on `node:22-bookworm` (the Dockerfile uses the full image, which already has the toolchain; no `apt-get` is needed). |
 | No aircraft | ADS-B coverage in the Pilbara is terrestrial and sparse at low altitude; an empty scope is normal outside FIFO banks. |
 | Browser still shows an old build after redeploy | `index.html` is served `no-store` and hashed `/assets/` are immutable, so a reload picks up the new bundle. Confirm the `BUILD` stamp in the footer matches the commit time, then hard-refresh (`Ctrl+F5`) to evict a cached shell. |
@@ -324,13 +327,14 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 
 ## 7. Frontend behaviour that matters operationally
 
-- **Map**: MapLibre GL, Esri Dark Gray Canvas basemap (keyless) with an Esri satellite toggle, YKDD airfield cross, runway 12/30, dashed labelled 10/50/150 km rings, and severity-coloured warning polygons.
-- **Aircraft**: rotated SVG markers, a 2-minute heading vector derived from ground speed, pulsing rings for rescue traffic, amber dashed styling and a `LAST KNOWN` badge for stale tracks. Selecting a row or marker opens the inspector and flies the map; incoming SSE updates never steal the camera.
+- **Map**: MapLibre GL, Esri Dark Gray Canvas basemap (keyless) with an Esri satellite toggle, YKDD airfield cross, runway 12/30, dashed labelled 10/50/150 km rings, severity-coloured warning polygons, and every registered airstrip inside the 150 km ring (OurAirports, closed strips removed).
+- **Aircraft**: rotated SVG markers, a 2-minute heading vector derived from ground speed, a 20-minute observed trail drawn behind each track, pulsing rings for rescue traffic, amber dashed styling and a `LAST KNOWN` badge for stale tracks. Selecting a row or marker opens the inspector and flies the map; incoming SSE updates never steal the camera.
+- **Weather**: the HUD shows YKDD's own METAR (temperature, wind, QNH, flight category) and falls back to YNWN Newman if the on-aerodrome report is missing; every station in the network is also plotted on the map.
 - **Selection safety**: selections resolve by id against the latest state, so a target disappearing after retention shows "TRACK NO LONGER AVAILABLE" instead of stale details.
 - **Movements**: the left panel lists inbound and outbound YKDD movements for the next 12 h (arrival/departure flag, AWST time, countdown, status, and the counterpart aerodrome) from the public FlightAware board. Rows link to the flight's history page. An empty list renders "NO SCHEDULED MOVEMENTS · NEXT 12H" because YKDD is a low-traffic FIFO strip.
 - **Health footer**: stream state, `MOCK DATA` when active, a pill per feed with age and status, a `DEGRADED` chip when the stream errors, and a `BUILD` stamp so the deployed bundle can be matched to a commit.
 - **Resilience**: `useOpsStream` bootstraps from `/api/state`, then follows `/api/stream`; while the stream is down it polls the snapshot every 15 s.
-- **Escape** closes the inspector. Layer toggles cover satellite, rings, warnings, and all-vs-rescue/inbound traffic.
+- **Escape** closes the inspector. Layer toggles cover satellite, rings, warnings, airstrips, and all-vs-rescue/inbound traffic.
 
 ---
 
@@ -341,13 +345,16 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 | `backend`: `npx tsc -p tsconfig.json --noEmit` | clean |
 | `backend`: `npm run build` | emits `dist/` (CommonJS) |
 | `backend`: `MOCK_MODE=true node dist/index.js` | listening on `:3101` |
-| `GET /api/health` | `200`, seven feeds `ok`, `mockMode: true` |
-| `GET /api/state` | 5 incidents, 4 aircraft, 2 movements (`movementWindowHours: 12`), 3 METAR, 7 health entries |
+| `GET /api/health` | `200`, six feeds `ok`, `mockMode: true` |
+| `GET /api/state` | 4 incidents, 4 aircraft, 2 movements (`movementWindowHours: 12`), 6 METAR, 6 health entries |
 | `GET /api/stream` | `200 text/event-stream`, `retry: 3000`, `event: state` frame |
+| Live METAR | AWC batch plus VATSIM fallback confirmed for YKDD, YBRY, YCHK, YNWN, YPPD, YTEF |
+| Live Emergency WA | Public JSON API returned 125 incidents / 24 warnings; in-range items retained after polygon containment fix |
+| Airstrip dataset | OurAirports 150 km query returns 28 open strips, YBRY 21 km nearest |
 | Live schedule worker (no mock) | FlightAware board parsed 7 rows, 2 inside the 12 h window: `VOZ9355` arrival 14:05 AWST `ENROUTE`, `VOZ9368` departure 15:10 AWST `SCHEDULED` |
 | `frontend`: `npx tsc -p tsconfig.json --noEmit` | clean |
-| `frontend`: `npm run build` | Vite bundle ~987 kB / 278 kB gzip |
-| Browser run (Vite preview + mock API) | 4 aircraft rows, 2 movement rows (ARR/DEP, countdown, status), 5 incident rows, 7 green feed pills, `BUILD` stamp, no console errors; left panel heights resolve to aircraft/movements/incidents with no clipped section |
+| `frontend`: `npm run build` | Vite production bundle |
+| Browser run (Vite preview + mock API) | 4 aircraft with trails, 2 movement rows (ARR/DEP, countdown, status), 4 incident rows, 6 green feed pills, airstrip markers, `BUILD` stamp, no console errors |
 
 **Not verified here:** `docker compose up` and `nginx` proxying, because Docker is not installed on the authoring machine. The compose file and nginx config are standard and were reviewed by hand; run the two commands in §4 on the target host as the final acceptance step.
 
@@ -357,15 +364,15 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 
 - **Not for life-safety use.** This is a situational-awareness aid. It is not an air traffic service, not a substitute for CTAF/company radio, and must not be used to make operational go/no-go decisions on its own.
 - **ADS-B coverage is terrestrial.** Low-altitude targets in the Pilbara drop out of receiver range. A disappearing track is *not* evidence of an accident — hence the LAST KNOWN retention and the coverage note in the inspector.
-- **Scrapers are best-effort.** Emergency WA, Shire and Main Roads markup changes can break extraction; unconfigured sources report `ok` with 0 items rather than a false error. BoM warnings come from the public WA XML feed; aviation weather is METAR from `aviationweather.gov`, not BoM aerodrome observations.
+- **Feed integrations are best-effort.** Emergency WA API field changes or Main Roads GeoService changes can break parsing; unconfigured sources report `ok` with 0 items rather than a false error. Emergency WA incidents/warnings come from its public JSON API, road incidents from the Main Roads WebEOC feature service, BoM warnings from the public WA XML feed, and aviation weather is METAR from `aviationweather.gov` with a VATSIM mirror for stations AWC omits.
 - **Movements are an indicative timetable, not an AODB.** There is no public API for YKDD, so the worker scrapes the keyless FlightAware airport board (`airportBoard` arrivals/departures/enroute/scheduled tables). It exposes only the handful of rows FlightAware publishes, can lag or flip status late, and is subject to FlightAware's terms of use. Treat times as a planning aid and confirm with company radio/ops; a blocked scrape surfaces as a `STALE`/`ERROR` pill, not fake data.
-- **METAR stations are fixed.** `WeatherTelemetry` has no coordinates, so the map places the known stations (`YNWN`, `YPPD`, `YTEF`, `YBRM`, `YPKG`) from a static table.
+- **METAR stations are fixed.** `WeatherTelemetry` has no coordinates, so the map places the known stations (`YKDD`, `YBRY`, `YCHK`, `YNWN`, `YPPD`, `YTEF`, `YBRM`, `YPKG`) from a static table.
 - **Single writer.** One backend process owns SQLite (WAL). Do not scale the backend to multiple replicas against the same volume.
 - **No application-level auth.** Access control is delegated to Cloudflare Access (or your reverse proxy). Port 8085 is published on the host's interfaces for LAN use, so keep the host on a trusted network and firewall the port; never forward it to the internet.
-- **Time base.** All stored timestamps are UTC ISO-8601; the UI renders both AWST and UTC.
+- **Time base.** All stored timestamps are UTC ISO-8601; the UI renders AWST only.
 
 ---
 
 ## 10. License
 
-MIT. Feed data remains subject to the terms of the originating providers (Airplanes.live, adsb.lol, BoM, Emergency WA, Main Roads WA, Shire of East Pilbara, Aviation Weather Center, FlightAware).
+MIT. Feed data remains subject to the terms of the originating providers (Airplanes.live, adsb.lol, BoM, Emergency WA, Main Roads WA, Aviation Weather Center, VATSIM, OurAirports, FlightAware).

@@ -19,7 +19,14 @@ import {
   timeAgo,
   trendGlyph,
 } from '../lib/format';
-import { geometryAnchor } from '../lib/geo';
+import {
+  AIRSTRIPS,
+  bearingDeg,
+  geometryAnchor,
+  haversineKm,
+  YKDD,
+} from '../lib/geo';
+import type { Airstrip } from '../lib/geo';
 import type { ReactNode } from 'react';
 import type {
   DashboardState,
@@ -172,9 +179,43 @@ function StationDetail({ station, now }: { station: WeatherTelemetry; now: numbe
       )}
 
       <div className="drawer-note">
-        Aviation weather reference is YNWN Newman, approximately 126 km south-east of YKDD.
-        Local terrain, dust and convective activity can differ materially from the aerodrome
-        report.
+        <span className="note-title">AVIATION WEATHER</span>
+        YKDD now reports its own METAR. Newman (YNWN) remains available as the regional
+        reference and fallback, approximately 126 km south-east of the mine. Local terrain,
+        dust and convective activity can still differ from either report.
+      </div>
+    </>
+  );
+}
+
+function AirstripDetail({ airstrip }: { airstrip: Airstrip }) {
+  const distanceKm = haversineKm(YKDD, airstrip);
+  const bearing = bearingDeg(YKDD, airstrip);
+
+  return (
+    <>
+      <div className="drawer-badges">
+        <span className="badge badge-op">AIRSTRIP</span>
+        <span className="badge badge-op">WITHIN 150 KM</span>
+      </div>
+
+      <Rows
+        rows={[
+          ['IDENT', airstrip.ident],
+          ['ICAO', airstrip.icao ?? '—'],
+          ['NAME', airstrip.name],
+          ['ELEVATION', airstrip.elevationFt ? `${airstrip.elevationFt} FT` : '—'],
+          ['DIST TO YKDD', fmtDistance(distanceKm)],
+          ['BRG FROM YKDD', `${fmtDeg(bearing)} ${compass(bearing)}`],
+          ['COORDINATES', fmtCoord(airstrip.lat, airstrip.lon)],
+        ]}
+      />
+
+      <div className="drawer-note">
+        <span className="note-title">AIRSTRIP USE</span>
+        Private, mining and station strips in the Pilbara may be unlicensed, unlit or closed
+        without notice. Strip condition, access and PPR requirements must be confirmed with the
+        operator before use.
       </div>
     </>
   );
@@ -212,7 +253,7 @@ export function InspectorDrawer({ state, selection, onClose }: InspectorDrawerPr
         title = 'ALERT NO LONGER ACTIVE';
         subtitle = 'Record expired from the local store';
       }
-    } else {
+    } else if (selection.kind === 'station') {
       const station = state.weather.find((w) => w.stationId === selection.id);
       kindLabel = 'WEATHER // METAR';
       if (station) {
@@ -222,6 +263,17 @@ export function InspectorDrawer({ state, selection, onClose }: InspectorDrawerPr
       } else {
         title = 'STATION UNAVAILABLE';
         subtitle = 'No observation stored';
+      }
+    } else {
+      const airstrip = AIRSTRIPS.find((a) => a.ident === selection.id);
+      kindLabel = 'AIRSTRIP // 150 KM SCOPE';
+      if (airstrip) {
+        title = airstrip.name;
+        subtitle = `${airstrip.ident} · ${fmtDistance(haversineKm(YKDD, airstrip))} FROM YKDD`;
+        body = <AirstripDetail airstrip={airstrip} />;
+      } else {
+        title = 'AIRSTRIP NOT FOUND';
+        subtitle = 'Static dataset updated?';
       }
     }
   }

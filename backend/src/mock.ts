@@ -38,9 +38,8 @@ const FEEDS = [
   { source: 'adsb', label: 'ADS-B · airplanes.live', staleAfterMs: 120_000 },
   { source: 'emergency_wa', label: 'Emergency WA', staleAfterMs: 600_000 },
   { source: 'bom_warning', label: 'BoM WA warnings', staleAfterMs: 600_000 },
-  { source: 'shire_east_pilbara', label: 'Shire of East Pilbara', staleAfterMs: 1_800_000 },
   { source: 'main_roads_wa', label: 'Main Roads WA', staleAfterMs: 1_800_000 },
-  { source: 'bom_weather', label: 'METAR · YNWN / Pilbara', staleAfterMs: 900_000 },
+  { source: 'bom_weather', label: 'METAR · YKDD / Pilbara', staleAfterMs: 900_000 },
   {
     source: 'flightaware_schedule',
     label: 'FlightAware · YKDD movements',
@@ -72,7 +71,6 @@ function buildMockIncidents(): IncidentRecord[] {
   const karijini = { lat: -22.47, lon: 118.55 };
   const jigalong = { lat: -23.36, lon: 120.78 };
   const highway = { lat: -23.12, lon: 119.52 };
-  const marbleBar = { lat: -22.15, lon: 119.55 };
 
   const incidents: IncidentRecord[] = [
     incident({
@@ -116,20 +114,6 @@ function buildMockIncidents(): IncidentRecord[] {
       issuedAt: iso(88),
       updatedAt: iso(21),
       url: 'https://www.mainroads.wa.gov.au/traffic-travel/road-information/travel-map/',
-    }),
-    incident({
-      id: 'mock-roads-marble-bar',
-      source: 'shire_east_pilbara',
-      category: 'council_notice',
-      title: 'Road Works — Marble Bar Road, 12 km east of Nullagine',
-      summary:
-        'Shire of East Pilbara advises shoulder reconstruction and drainage works on Marble Bar Road. Single-lane traffic control with 10-minute stoppages between 06:00 and 17:00 AWST weekdays. Heavy vehicle access maintained. Expect dust and loose gravel on the formation.',
-      severity: 'info',
-      geometry: { type: 'Point', coordinates: [marbleBar.lon, marbleBar.lat] },
-      locationLabel: 'Marble Bar Road',
-      issuedAt: iso(300),
-      updatedAt: iso(300),
-      url: 'https://www.eastpilbara.wa.gov.au/',
     }),
     incident({
       id: 'mock-medical-jigalong',
@@ -184,6 +168,7 @@ interface SimAircraft {
     | 'bearingToYkddDeg'
     | 'isInboundToYkdd'
     | 'isStaleLastKnown'
+    | 'trail'
     | 'lastSeenAt'
   >;
   operatorCategory: OperatorCategory;
@@ -246,6 +231,22 @@ function finalise(
     ((altitudeFt !== null && altitudeFt < 18_000) ||
       (verticalRateFpm !== null && verticalRateFpm < -300));
 
+  const trail = headingDeg === null
+    ? []
+    : Array.from({ length: 8 }, (_, index) => {
+        const stepsBack = 8 - index;
+        const point = destinationPoint(
+          { lat: pos.lat, lon: pos.lon },
+          (headingDeg + 180) % 360,
+          stepsBack * 2
+        );
+        return {
+          lat: Number(point.lat.toFixed(5)),
+          lon: Number(point.lon.toFixed(5)),
+          seenAt: new Date(seenAt.getTime() - stepsBack * 30_000).toISOString(),
+        };
+      });
+
   return {
     ...base,
     lat: Number(pos.lat.toFixed(5)),
@@ -258,6 +259,7 @@ function finalise(
     bearingToYkddDeg: Math.round(bearing * 10) / 10,
     isInboundToYkdd: inbound,
     isStaleLastKnown: stale,
+    trail,
     lastSeenAt: seenAt.toISOString(),
   };
 }
@@ -301,6 +303,21 @@ function buildMockAircraft(seenAt: Date): RescueAircraft[] {
 
 function buildMockWeather(): WeatherTelemetry[] {
   return [
+    metarToTelemetry(
+      'YKDD 110830Z 15006KT 9999 NCD 37/13 Q1009',
+      'Gudai-Darri Mine Airport',
+      'YKDD'
+    ),
+    metarToTelemetry(
+      'YBRY 110830Z 34008KT 9999 NCD 35/13 Q1011',
+      'Barimunya Airport',
+      'YBRY'
+    ),
+    metarToTelemetry(
+      'YCHK 110830Z 05007KT 9999 NCD 36/12 Q1010',
+      'Christmas Creek Airport',
+      'YCHK'
+    ),
     metarToTelemetry(
       'YNWN 110830Z 12012KT 9999 SCT045 38/12 Q1006',
       'Newman Airport',
@@ -374,7 +391,7 @@ function tick(): void {
       feed.source === 'adsb'
         ? aircraft.length
         : feed.source === 'bom_weather'
-          ? 3
+          ? 6
           : feed.source === 'emergency_wa'
             ? 2
             : feed.source === 'flightaware_schedule'
