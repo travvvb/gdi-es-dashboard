@@ -50,16 +50,25 @@ const PLANE_SVG =
 const MAP_STYLE: maplibregl.StyleSpecification = {
   version: 8,
   sources: {
-    'carto-dark': {
+    // Esri Dark Gray Canvas: keyless raster basemap. CARTO's public dark tiles
+    // now return an "API key required" placeholder, so they are not usable
+    // without a CARTO account. Served from the same host as the satellite layer.
+    'dark-base': {
       type: 'raster',
       tiles: [
-        'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-        'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-        'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
       ],
       tileSize: 256,
-      maxzoom: 19,
-      attribution: '© OpenStreetMap contributors · © CARTO',
+      maxzoom: 16,
+      attribution: 'Basemap © Esri, HERE, Garmin, © OpenStreetMap contributors',
+    },
+    'dark-labels': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      maxzoom: 16,
     },
     'esri-sat': {
       type: 'raster',
@@ -73,7 +82,8 @@ const MAP_STYLE: maplibregl.StyleSpecification = {
   },
   layers: [
     { id: 'background', type: 'background', paint: { 'background-color': '#070B12' } },
-    { id: 'carto-dark', type: 'raster', source: 'carto-dark' },
+    { id: 'dark-base', type: 'raster', source: 'dark-base' },
+    { id: 'dark-labels', type: 'raster', source: 'dark-labels' },
     {
       id: 'esri-sat',
       type: 'raster',
@@ -373,7 +383,9 @@ export function TacticalMap({
     const map = mapRef.current;
     if (!ready || !map) return;
     map.setLayoutProperty('esri-sat', 'visibility', layers.satellite ? 'visible' : 'none');
-    map.setLayoutProperty('carto-dark', 'visibility', layers.satellite ? 'none' : 'visible');
+    for (const id of ['dark-base', 'dark-labels']) {
+      map.setLayoutProperty(id, 'visibility', layers.satellite ? 'none' : 'visible');
+    }
   }, [ready, layers.satellite]);
 
   useEffect(() => {

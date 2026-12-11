@@ -316,7 +316,7 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 
 ## 7. Frontend behaviour that matters operationally
 
-- **Map**: MapLibre GL, CARTO dark basemap with an Esri satellite toggle, YKDD airfield cross, runway 12/30, dashed labelled 10/50/150 km rings, and severity-coloured warning polygons.
+- **Map**: MapLibre GL, Esri Dark Gray Canvas basemap (keyless) with an Esri satellite toggle, YKDD airfield cross, runway 12/30, dashed labelled 10/50/150 km rings, and severity-coloured warning polygons.
 - **Aircraft**: rotated SVG markers, a 2-minute heading vector derived from ground speed, pulsing rings for rescue traffic, amber dashed styling and a `LAST KNOWN` badge for stale tracks. Selecting a row or marker opens the inspector and flies the map; incoming SSE updates never steal the camera.
 - **Selection safety**: selections resolve by id against the latest state, so a target disappearing after retention shows "TRACK NO LONGER AVAILABLE" instead of stale details.
 - **Health footer**: stream state, `MOCK DATA` when active, a pill per feed with age and status, and a `DEGRADED` chip when the stream errors.
