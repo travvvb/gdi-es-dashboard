@@ -1,0 +1,121 @@
+/**
+ * Mirrors backend/src/schema.ts. Update both files together.
+ */
+import type { Geometry } from 'geojson';
+
+export type Severity = 'info' | 'advisory' | 'watch' | 'emergency';
+
+export type IncidentSource =
+  | 'emergency_wa'
+  | 'shire_east_pilbara'
+  | 'main_roads_wa'
+  | 'bom_warning';
+
+export type IncidentCategory =
+  | 'fire'
+  | 'cyclone_storm'
+  | 'flood_road'
+  | 'medical_rescue'
+  | 'council_notice';
+
+export interface OpsIncident {
+  id: string;
+  source: IncidentSource;
+  category: IncidentCategory;
+  title: string;
+  summary: string;
+  severity: Severity;
+  geometry: Geometry | null;
+  locationLabel: string;
+  issuedAt: string;
+  updatedAt: string;
+  url?: string;
+}
+
+export type OperatorCategory =
+  | 'rfds'
+  | 'rescue_heli'
+  | 'dfes_air'
+  | 'commercial_fifo'
+  | 'unknown';
+
+export interface RescueAircraft {
+  icao24: string;
+  callsign: string;
+  registration?: string;
+  aircraftType?: string;
+  operatorCategory: OperatorCategory;
+  isPriorityRescue: boolean;
+  lat: number;
+  lon: number;
+  altitudeFt: number | null;
+  groundSpeedKt: number | null;
+  verticalRateFpm: number | null;
+  headingDeg: number | null;
+  distanceToYkddKm: number;
+  bearingToYkddDeg: number;
+  isInboundToYkdd: boolean;
+  isStaleLastKnown: boolean;
+  lastSeenAt: string;
+}
+
+export type FlightCategory = 'VFR' | 'MVFR' | 'IFR' | 'LIFR' | 'UNKNOWN';
+
+export interface WeatherTelemetry {
+  stationId: string;
+  stationName: string;
+  observedAt: string;
+  tempC: number | null;
+  dewpointC: number | null;
+  windDirDeg: number | null;
+  windSpeedKt: number | null;
+  windGustKt: number | null;
+  visibilityKm: number | null;
+  qnhHpa: number | null;
+  flightCategory: FlightCategory;
+  rawMetar?: string;
+}
+
+export type FeedStatus = 'ok' | 'stale' | 'error';
+
+export interface FeedHealth {
+  source: string;
+  label: string;
+  status: FeedStatus;
+  lastSuccessAt: string | null;
+  lastAttemptAt: string | null;
+  lastError: string | null;
+  itemCount: number;
+}
+
+export interface DashboardState {
+  generatedAt: string;
+  mockMode: boolean;
+  incidents: OpsIncident[];
+  aircraft: RescueAircraft[];
+  weather: WeatherTelemetry[];
+  health: FeedHealth[];
+}
+
+/* ----------------------------- UI-only types ----------------------------- */
+
+export interface EntityRef {
+  kind: 'aircraft' | 'incident' | 'station';
+  id: string;
+}
+
+export interface FlyTarget {
+  lon: number;
+  lat: number;
+  zoom: number;
+  nonce: number;
+}
+
+export type TrafficFilter = 'all' | 'rescue';
+
+export interface LayerState {
+  satellite: boolean;
+  rings: boolean;
+  warnings: boolean;
+  traffic: TrafficFilter;
+}

@@ -1,0 +1,97 @@
+# ---------------------------------------------------------------------------
+# GUDAI-DARRI // YKDD OPS
+# Self-hosted situational awareness stack for Dockhand / Docker Compose.
+#
+#   frontend  http://127.0.0.1:8085   (nginx + static bundle)
+#   backend   internal only           (Fastify API + SSE + ingest workers)
+#
+# Publish only the frontend. Cloudflare Tunnel should target
+# http://frontend:80 over the `internal` network, or 127.0.0.1:8085 from
+# the host if cloudflared runs outside this compose project.
+# ---------------------------------------------------------------------------
+
+name: gudai-darri-ops
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: gudai-darri-ops-backend:1.0.0
+    container_name: gd-ops-backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3001"
+      DATA_DIR: /app/data
+      TZ: Australia/Perth
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MOCK_MODE: ${MOCK_MODE:-false}
+      FLIGHT_RADIUS_KM: ${FLIGHT_RADIUS_KM:-150}
+      FLIGHT_RETENTION_MIN: ${FLIGHT_RETENTION_MIN:-10}
+      FLIGHT_POLL_SEC: ${FLIGHT_POLL_SEC:-15}
+      EMERGENCY_POLL_SEC: ${EMERGENCY_POLL_SEC:-180}
+      SHIRE_POLL_SEC: ${SHIRE_POLL_SEC:-900}
+      WEATHER_POLL_SEC: ${WEATHER_POLL_SEC:-600}
+      INCIDENT_EXPIRE_HOURS: ${INCIDENT_EXPIRE_HOURS:-24}
+      WEATHER_STATIONS: ${WEATHER_STATIONS:-YNWN,YPPD,YTEF}
+      FLIGHT_API_URL: ${FLIGHT_API_URL:-}
+      FLIGHT_API_FALLBACK_URL: ${FLIGHT_API_FALLBACK_URL:-}
+      EMERGENCY_WA_FEED_URL: ${EMERGENCY_WA_FEED_URL:-}
+      BOM_WA_WARNINGS_FEED_URL: ${BOM_WA_WARNINGS_FEED_URL:-https://www.bom.gov.au/fwo/IDZ00060.warnings_wa.xml}
+      SHIRE_URL: ${SHIRE_URL:-https://www.eastpilbara.wa.gov.au/}
+      MAIN_ROADS_URL: ${MAIN_ROADS_URL:-https://www.mainroads.wa.gov.au/traffic-travel/road-information/travel-map/}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+    volumes:
+      - gd_ops_data:/app/data
+    networks:
+      - internal
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    stop_grace_period: 20s
+    security_opt:
+      - no-new-privileges:true
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: gudai-darri-ops-frontend:1.0.0
+    container_name: gd-ops-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      # Loopback-only by design: reach it through cloudflared, not the LAN.
+      - "127.0.0.1:8085:80"
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  internal:
+    driver: bridge
+    name: gd-ops-internal
+
+volumes:
+  gd_ops_data:
+    name: gd_ops_data

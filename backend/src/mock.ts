@@ -1,0 +1,358 @@
+/**
+ * MOCK_MODE seed + simulator.
+ *
+ * Gives Dockhand/Cloudflare reviewers a fully populated, moving Pilbara picture
+ * without touching upstream feeds. Real workers are not started in this mode.
+ */
+import { config } from './config';
+import {
+  ensureFeed,
+  recordFeedHealth,
+  syncAircraft,
+  upsertIncidents,
+  upsertWeather,
+} from './db';
+import type { IncidentRecord } from './db';
+import type { OperatorCategory, RescueAircraft, WeatherTelemetry } from './schema';
+import {
+  circlePolygon,
+  destinationPoint,
+  haversineKm,
+  initialBearingDeg,
+} from './utils/geo';
+import type { LatLon } from './utils/geo';
+import { hashText } from './utils/hash';
+import { metarToTelemetry } from './utils/metar';
+
+const ykdd: LatLon = { lat: config.ykdd.lat, lon: config.ykdd.lon };
+const TICK_MS = 5000;
+const INBOUND_ANGLE_TOLERANCE_DEG = 35;
+
+const FEEDS = [
+  { source: 'adsb', label: 'ADS-B · airplanes.live', staleAfterMs: 120_000 },
+  { source: 'emergency_wa', label: 'Emergency WA', staleAfterMs: 600_000 },
+  { source: 'bom_warning', label: 'BoM WA warnings', staleAfterMs: 600_000 },
+  { source: 'shire_east_pilbara', label: 'Shire of East Pilbara', staleAfterMs: 1_800_000 },
+  { source: 'main_roads_wa', label: 'Main Roads WA', staleAfterMs: 1_800_000 },
+  { source: 'bom_weather', label: 'METAR · YNWN / Pilbara', staleAfterMs: 900_000 },
+] as const;
+
+/* ---------------------------------- Incidents --------------------------------- */
+
+function incident(
+  partial: Omit<IncidentRecord, 'contentHash' | 'updatedAt'> & { updatedAt?: string }
+): IncidentRecord {
+  const updatedAt =
+    partial.updatedAt ?? new Date(Date.now() - 12 * 60_000).toISOString();
+  return {
+    ...partial,
+    updatedAt,
+    contentHash: hashText(
+      `${partial.id}|${partial.title}|${partial.severity}|${partial.locationLabel}`
+    ),
+  };
+}
+
+const now = Date.now();
+const iso = (minutesAgo: number): string =>
+  new Date(now - minutesAgo * 60_000).toISOString();
+
+function buildMockIncidents(): IncidentRecord[] {
+  const karijini = { lat: -22.47, lon: 118.55 };
+  const jigalong = { lat: -23.36, lon: 120.78 };
+  const highway = { lat: -23.12, lon: 119.52 };
+  const marbleBar = { lat: -22.15, lon: 119.55 };
+
+  const incidents: IncidentRecord[] = [
+    incident({
+      id: 'mock-fire-karijini',
+      source: 'emergency_wa',
+      category: 'fire',
+      title: 'Bushfire Advice — Karijini National Park',
+      summary:
+        'DFES advises a bushfire is burning in inaccessible terrain within Karijini National Park, approximately 55 km west of the Gudai-Darri access road. No threat to the mine site or YKDD at this time. Smoke may affect low-level visual operations in the western corridor. Monitor conditions and report any smoke sighted on approach.',
+      severity: 'watch',
+      geometry: circlePolygon(karijini, 12, 72),
+      locationLabel: 'Karijini National Park, WA',
+      issuedAt: iso(52),
+      updatedAt: iso(9),
+      url: 'https://www.emergency.wa.gov.au/',
+    }),
+    incident({
+      id: 'mock-weather-east-pilbara',
+      source: 'bom_warning',
+      category: 'cyclone_storm',
+      title: 'Severe Weather Warning — East Pilbara',
+      summary:
+        'BoM warns of severe thunderstorms with damaging wind gusts to 100 km/h and heavy rainfall across the East Pilbara. Localised flash flooding possible on unsealed roads. Aviation interest: expect embedded CB, moderate turbulence below 15,000 ft and reduced visibility in heavy precipitation.',
+      severity: 'watch',
+      geometry: circlePolygon({ lat: -22.1, lon: 119.6 }, 95, 96),
+      locationLabel: 'East Pilbara, WA',
+      issuedAt: iso(140),
+      updatedAt: iso(25),
+      url: 'http://www.bom.gov.au/wa/warnings/',
+    }),
+    incident({
+      id: 'mock-flood-gnh',
+      source: 'main_roads_wa',
+      category: 'flood_road',
+      title: 'Flood Watch — Great Northern Highway near Newman',
+      summary:
+        'Main Roads advises water over the carriageway on Great Northern Highway approximately 28 km north of Newman. Speed restrictions in place; heavy vehicles should expect delays of 20–30 minutes. Do not attempt to cross flooded sections. Mine haulage operators should consider the Roy Hill bypass.',
+      severity: 'advisory',
+      geometry: { type: 'Point', coordinates: [highway.lon, highway.lat] },
+      locationLabel: 'Great Northern Hwy (Pilbara)',
+      issuedAt: iso(88),
+      updatedAt: iso(21),
+      url: 'https://www.mainroads.wa.gov.au/traffic-travel/road-information/travel-map/',
+    }),
+    incident({
+      id: 'mock-roads-marble-bar',
+      source: 'shire_east_pilbara',
+      category: 'council_notice',
+      title: 'Road Works — Marble Bar Road, 12 km east of Nullagine',
+      summary:
+        'Shire of East Pilbara advises shoulder reconstruction and drainage works on Marble Bar Road. Single-lane traffic control with 10-minute stoppages between 06:00 and 17:00 AWST weekdays. Heavy vehicle access maintained. Expect dust and loose gravel on the formation.',
+      severity: 'info',
+      geometry: { type: 'Point', coordinates: [marbleBar.lon, marbleBar.lat] },
+      locationLabel: 'Marble Bar Road',
+      issuedAt: iso(300),
+      updatedAt: iso(300),
+      url: 'https://www.eastpilbara.wa.gov.au/',
+    }),
+    incident({
+      id: 'mock-medical-jigalong',
+      source: 'emergency_wa',
+      category: 'medical_rescue',
+      title: 'Medical Rescue — RFDS tasked to Jigalong',
+      summary:
+        'RFDS aircraft tasked for an urgent medical retrieval from Jigalong community. Expect low-level arrival and departure in the YKDD corridor, possible diversion via Newman. Keep the apron and approach paths clear; monitor CTAF 126.9 and the company channel.',
+      severity: 'emergency',
+      geometry: { type: 'Point', coordinates: [jigalong.lon, jigalong.lat] },
+      locationLabel: 'Jigalong, WA',
+      issuedAt: iso(6),
+      updatedAt: iso(2),
+      url: 'https://www.emergency.wa.gov.au/',
+    }),
+  ];
+
+  return incidents;
+}
+
+/* --------------------------------- Aircraft ---------------------------------- */
+
+interface SimState {
+  pos: LatLon;
+  altFt: number;
+}
+
+const rfdsSim: SimState = {
+  pos: destinationPoint(ykdd, 315, 45),
+  altFt: 12_500,
+};
+const heliSim: SimState = {
+  pos: destinationPoint(ykdd, 150, 78),
+  altFt: 3_400,
+};
+const fokkerSim: SimState = {
+  pos: destinationPoint(ykdd, 123, 1.5),
+  altFt: 1_600,
+};
+const staleSim: LatLon = destinationPoint(ykdd, 55, 32);
+
+interface SimAircraft {
+  base: Omit<
+    RescueAircraft,
+    | 'lat'
+    | 'lon'
+    | 'altitudeFt'
+    | 'groundSpeedKt'
+    | 'verticalRateFpm'
+    | 'headingDeg'
+    | 'distanceToYkddKm'
+    | 'bearingToYkddDeg'
+    | 'isInboundToYkdd'
+    | 'isStaleLastKnown'
+    | 'lastSeenAt'
+  >;
+  operatorCategory: OperatorCategory;
+}
+
+const RFDS_BASE: SimAircraft['base'] = {
+  icao24: '7c4a2e',
+  callsign: 'FD421',
+  registration: 'VH-FDN',
+  aircraftType: 'Pilatus PC-12/47E',
+  operatorCategory: 'rfds',
+  isPriorityRescue: true,
+};
+
+const HELI_BASE: SimAircraft['base'] = {
+  icao24: '7c1b93',
+  callsign: 'RESQ651',
+  registration: 'VH-WAQ',
+  aircraftType: 'AW139',
+  operatorCategory: 'rescue_heli',
+  isPriorityRescue: true,
+};
+
+const FOKKER_BASE: SimAircraft['base'] = {
+  icao24: '7c6d11',
+  callsign: 'NWK812',
+  registration: 'VH-NQE',
+  aircraftType: 'Fokker 100',
+  operatorCategory: 'commercial_fifo',
+  isPriorityRescue: false,
+};
+
+const STALE_BASE: SimAircraft['base'] = {
+  icao24: '7c9f04',
+  callsign: 'NWK274',
+  registration: 'VH-NQY',
+  aircraftType: 'Fokker 100',
+  operatorCategory: 'commercial_fifo',
+  isPriorityRescue: false,
+};
+
+function finalise(
+  base: SimAircraft['base'],
+  pos: LatLon,
+  altitudeFt: number | null,
+  groundSpeedKt: number | null,
+  verticalRateFpm: number | null,
+  headingDeg: number | null,
+  seenAt: Date,
+  stale: boolean
+): RescueAircraft {
+  const distance = haversineKm(ykdd, pos);
+  const bearing = initialBearingDeg(pos, ykdd);
+  const inbound =
+    !stale &&
+    distance <= config.flight.radiusKm &&
+    headingDeg !== null &&
+    Math.abs(((headingDeg - bearing + 540) % 360) - 180) <=
+      INBOUND_ANGLE_TOLERANCE_DEG &&
+    ((altitudeFt !== null && altitudeFt < 18_000) ||
+      (verticalRateFpm !== null && verticalRateFpm < -300));
+
+  return {
+    ...base,
+    lat: Number(pos.lat.toFixed(5)),
+    lon: Number(pos.lon.toFixed(5)),
+    altitudeFt: altitudeFt === null ? null : Math.round(altitudeFt),
+    groundSpeedKt,
+    verticalRateFpm,
+    headingDeg: headingDeg === null ? null : Math.round(headingDeg),
+    distanceToYkddKm: Math.round(distance * 10) / 10,
+    bearingToYkddDeg: Math.round(bearing * 10) / 10,
+    isInboundToYkdd: inbound,
+    isStaleLastKnown: stale,
+    lastSeenAt: seenAt.toISOString(),
+  };
+}
+
+function buildMockAircraft(seenAt: Date): RescueAircraft[] {
+  // RFDS PC-12: 45 km NW, tracking direct to YKDD, ~900 fpm down.
+  const rfdsBearing = initialBearingDeg(rfdsSim.pos, ykdd);
+  rfdsSim.pos = destinationPoint(rfdsSim.pos, rfdsBearing, 0.62);
+  rfdsSim.altFt -= 75;
+  if (haversineKm(rfdsSim.pos, ykdd) < 4 || rfdsSim.altFt < 5_000) {
+    rfdsSim.pos = destinationPoint(ykdd, 315, 45);
+    rfdsSim.altFt = 12_500;
+  }
+
+  // Rescue helicopter from the Newman side, low level, direct.
+  const heliBearing = initialBearingDeg(heliSim.pos, ykdd);
+  heliSim.pos = destinationPoint(heliSim.pos, heliBearing, 0.34);
+  if (haversineKm(heliSim.pos, ykdd) < 5) {
+    heliSim.pos = destinationPoint(ykdd, 150, 78);
+  }
+
+  // FIFO Fokker 100 departing on runway 12, climbing out to the south-east.
+  fokkerSim.pos = destinationPoint(fokkerSim.pos, 123, 0.78);
+  fokkerSim.altFt = Math.min(35_000, fokkerSim.altFt + 220);
+  if (haversineKm(fokkerSim.pos, ykdd) > 135) {
+    fokkerSim.pos = destinationPoint(ykdd, 123, 1.5);
+    fokkerSim.altFt = 1_600;
+  }
+
+  const staleSeenAt = new Date(seenAt.getTime() - 6 * 60_000);
+
+  return [
+    finalise(RFDS_BASE, rfdsSim.pos, rfdsSim.altFt, 210, -900, rfdsBearing, seenAt, false),
+    finalise(HELI_BASE, heliSim.pos, heliSim.altFt, 128, 0, heliBearing, seenAt, false),
+    finalise(FOKKER_BASE, fokkerSim.pos, fokkerSim.altFt, 290, 2_640, 123, seenAt, false),
+    finalise(STALE_BASE, staleSim, 4_500, 105, 0, 240, staleSeenAt, true),
+  ];
+}
+
+/* ----------------------------------- Weather --------------------------------- */
+
+function buildMockWeather(): WeatherTelemetry[] {
+  return [
+    metarToTelemetry(
+      'YNWN 110830Z 12012KT 9999 SCT045 38/12 Q1006',
+      'Newman Airport',
+      'YNWN'
+    ),
+    metarToTelemetry(
+      'YPPD 110830Z 06008KT 9999 FEW030 34/24 Q1008',
+      'Port Hedland International',
+      'YPPD'
+    ),
+    metarToTelemetry(
+      'YTEF 110830Z 14010KT CAVOK 40/09 Q1004',
+      'Telfer Airport',
+      'YTEF'
+    ),
+  ].map((w) => ({
+    ...w,
+    observedAt: new Date(Date.now() - 18 * 60_000).toISOString(),
+  }));
+}
+
+/* --------------------------------- Simulation -------------------------------- */
+
+let timer: NodeJS.Timeout | null = null;
+let seeded = false;
+
+function tick(): void {
+  const seenAt = new Date();
+  const pollStartedAt = seenAt.toISOString();
+  const aircraft = buildMockAircraft(seenAt);
+  syncAircraft(aircraft, pollStartedAt);
+
+  for (const feed of FEEDS) {
+    ensureFeed(feed.source, feed.label, feed.staleAfterMs);
+    const count =
+      feed.source === 'adsb'
+        ? aircraft.length
+        : feed.source === 'bom_weather'
+          ? 3
+          : feed.source === 'emergency_wa'
+            ? 2
+            : 1;
+    recordFeedHealth({
+      source: feed.source,
+      label: feed.label,
+      ok: true,
+      itemCount: count,
+      staleAfterMs: feed.staleAfterMs,
+    });
+  }
+}
+
+export function startMockMode(): () => void {
+  if (!seeded) {
+    upsertIncidents(buildMockIncidents());
+    upsertWeather(buildMockWeather());
+    seeded = true;
+  }
+  tick();
+  timer = setInterval(tick, TICK_MS);
+  timer.unref?.();
+  return () => {
+    if (timer) clearInterval(timer);
+    timer = null;
+  };
+}

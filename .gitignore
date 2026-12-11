@@ -1,0 +1,27 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+build/
+
+# local data (SQLite WAL lives here)
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# env / secrets
+.env
+.env.*
+!.env.example
+
+# logs & OS cruft
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# editor
+.vscode/
+.idea/

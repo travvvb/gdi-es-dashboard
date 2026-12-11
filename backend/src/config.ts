@@ -1,0 +1,118 @@
+import 'dotenv/config';
+import path from 'node:path';
+
+function envString(name: string, fallback = ''): string {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const trimmed = raw.trim();
+  return trimmed === '' ? fallback : trimmed;
+}
+
+function envNumber(name: string, fallback: number): number {
+  const raw = envString(name);
+  if (raw === '') return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function envBool(name: string, fallback: boolean): boolean {
+  const raw = envString(name).toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(raw)) return true;
+  if (['0', 'false', 'no', 'off'].includes(raw)) return false;
+  return fallback;
+}
+
+function envList(name: string, fallback: string[]): string[] {
+  const raw = envString(name);
+  if (raw === '') return fallback;
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+const dataDir = envString('DATA_DIR', path.resolve(process.cwd(), 'data'));
+
+export const config = {
+  env: envString('NODE_ENV', 'development'),
+  port: envNumber('PORT', 3001),
+  host: envString('HOST', '0.0.0.0'),
+  logLevel: envString('LOG_LEVEL', 'info'),
+  mockMode: envBool('MOCK_MODE', false),
+  dataDir,
+  dbPath: envString('DB_PATH', path.join(dataDir, 'ops.db')),
+  incidentExpireHours: envNumber('INCIDENT_EXPIRE_HOURS', 24),
+  allowedOrigins: envList('ALLOWED_ORIGINS', []),
+
+  /** Primary anchor: Gudai-Darri / Koodaideri Mine Airport. */
+  ykdd: {
+    icao: 'YKDD',
+    name: 'Gudai-Darri / Koodaideri Mine Airport',
+    lat: envNumber('YKDD_LAT', -22.5043),
+    lon: envNumber('YKDD_LON', 119.0768),
+    runway: '12/30',
+  },
+
+  /** Closest aviation weather reference (Newman Airport). */
+  ynwn: {
+    icao: 'YNWN',
+    name: 'Newman Airport',
+    lat: -23.4178,
+    lon: 119.803,
+  },
+
+  weatherStations: envList('WEATHER_STATIONS', ['YNWN', 'YPPD', 'YTEF']),
+
+  flight: {
+    pollSec: envNumber('FLIGHT_POLL_SEC', 15),
+    retentionMin: envNumber('FLIGHT_RETENTION_MIN', 10),
+    /** Operational scope radius around YKDD, kilometres. */
+    radiusKm: envNumber('FLIGHT_RADIUS_KM', 150),
+    timeoutMs: envNumber('FLIGHT_API_TIMEOUT_MS', 12000),
+    apiUrls: [
+      envString(
+        'FLIGHT_API_URL',
+        'https://api.airplanes.live/v2/point/{lat}/{lon}/{radiusNm}'
+      ),
+      envString(
+        'FLIGHT_API_FALLBACK_URL',
+        'https://api.adsb.lol/v2/point/{lat}/{lon}/{radiusNm}'
+      ),
+    ].filter(Boolean),
+  },
+
+  emergency: {
+    pollSec: envNumber('EMERGENCY_POLL_SEC', 180),
+    feedUrl: envString('EMERGENCY_WA_FEED_URL', ''),
+    bomFeedUrl: envString(
+      'BOM_WA_WARNINGS_FEED_URL',
+      'https://www.bom.gov.au/fwo/IDZ00060.warnings_wa.xml'
+    ),
+    timeoutMs: envNumber('EMERGENCY_FEED_TIMEOUT_MS', 15000),
+    /** Only incidents within this radius of YKDD (or matching Pilbara text). */
+    maxDistanceKm: envNumber('EMERGENCY_MAX_DISTANCE_KM', 300),
+  },
+
+  shire: {
+    pollSec: envNumber('SHIRE_POLL_SEC', 900),
+    shireUrl: envString('SHIRE_URL', 'https://www.eastpilbara.wa.gov.au/'),
+    mainRoadsUrl: envString(
+      'MAIN_ROADS_URL',
+      'https://www.mainroads.wa.gov.au/traffic-travel/road-information/travel-map/'
+    ),
+    shireSelector: envString('SHIRE_SELECTOR', ''),
+    mainRoadsSelector: envString('MAIN_ROADS_SELECTOR', ''),
+    timeoutMs: envNumber('SHIRE_FETCH_TIMEOUT_MS', 20000),
+  },
+
+  weather: {
+    pollSec: envNumber('WEATHER_POLL_SEC', 600),
+    urlTemplate: envString(
+      'WEATHER_URL',
+      'https://aviationweather.gov/api/data/metar?ids={ids}&format=json&hours=2'
+    ),
+    timeoutMs: envNumber('WEATHER_FETCH_TIMEOUT_MS', 15000),
+  },
+} as const;
+
+export type AppConfig = typeof config;

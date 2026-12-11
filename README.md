@@ -1,0 +1,356 @@
+# GUDAI-DARRI // YKDD OPS
+
+Self-hosted tactical situational awareness dashboard for **Gudai-Darri / Koodaideri Mine Airport (YKDD)**, East Pilbara, Western Australia.
+
+One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA, Shire and Main Roads feeds into SQLite, and a React/MapLibre frontend that streams the tactical picture over SSE. Built to be deployed from GitHub into Dockhand (Docker Compose) and exposed through a Cloudflare Tunnel with Cloudflare Access in front.
+
+```
+ Anchors      YKDD  -22.5043, 119.0768   RWY 12/30   rings 10 / 50 / 150 km
+ Reference    YNWN  Newman Airport -23.4178, 119.8030
+ Clocks       AWST (UTC+8) and UTC, live
+ Retention    Lost ADS-B targets stay as LAST KNOWN for 10 minutes
+```
+
+---
+
+## 1. Architecture
+
+```
+                        Cloudflare edge
+                     (Access policy + TLS)
+                              │
+                     cloudflared tunnel
+                              │
+                    ┌─────────▼──────────┐
+   browser ────────▶│  frontend (nginx)  │  127.0.0.1:8085  →  80
+                    │  static Vite bundle│
+                    │  /api/ ────────────┼──┐
+                    └────────────────────┘  │
+                                            │  docker network: gd-ops-internal
+                    ┌───────────────────────▼──────────────┐
+                    │  backend (Fastify, Node 22)          │
+                    │  GET /api/state   snapshot           │
+                    │  GET /api/health  feed summary       │
+                    │  GET /api/stream  SSE (15 s keepalive)│
+                    │                                      │
+                    │  workers:                            │
+                    │   flights      15 s  airplanes.live  │
+                    │   emergency   180 s  Emergency WA/BoM│
+                    │   shire/roads 900 s  SHA-256 hashing │
+                    │   weather     600 s  aviationweather │
+                    │                                      │
+                    │  SQLite WAL ── volume gd_ops_data    │
+                    └──────────────────────────────────────┘
+```
+
+- Only the frontend publishes a host port, and only on loopback (`127.0.0.1:8085`).
+- The backend is reachable solely over the internal bridge network.
+- SSE is proxied with HTTP/1.1, `Connection ''`, `proxy_buffering off`, `proxy_read_timeout 3600s`, and a 15-second `: keep-alive` comment from the API.
+- SQLite (WAL mode) is the single source of truth; the API is stateless apart from the SSE client set.
+
+### Repository layout
+
+```
+.
+├── docker-compose.yml          # two services + named volume + healthchecks
+├── .env.example                # every tunable, safe defaults, MOCK_MODE=false last
+├── backend/
+│   ├── Dockerfile              # node:22-bookworm-slim, native build, non-root
+│   ├── src/
+│   │   ├── index.ts            # Fastify, REST, SSE hub, poller scheduler
+│   │   ├── db.ts               # SQLite schema, upserts, retention, change bus
+│   │   ├── schema.ts           # shared data contracts (source of truth)
+│   │   ├── config.ts           # env parsing + defaults
+│   │   ├── mock.ts             # deterministic simulated Pilbara picture
+│   │   ├── workers/            # flights, emergencyWa, shireScraper, weather
+│   │   └── utils/              # geo, metar, classify, http, hash
+│   └── tsconfig.json           # CommonJS output (better-sqlite3 friendly)
+└── frontend/
+    ├── Dockerfile              # node:22-alpine build → nginx:1.27-alpine
+    ├── nginx.conf              # SPA + /api reverse proxy tuned for SSE
+    ├── src/
+    │   ├── components/         # TopHud, TacticalMap, feeds, drawer, footer
+    │   ├── hooks/              # useOpsStream (SSE + fallback), useNow
+    │   ├── lib/                # geo math, formatting, severity palette
+    │   └── types.ts            # mirror of backend/src/schema.ts
+    └── vite.config.ts
+```
+
+---
+
+## 2. Data contracts
+
+Defined once in [`backend/src/schema.ts`](backend/src/schema.ts) and mirrored in [`frontend/src/types.ts`](frontend/src/types.ts). Keep both in sync.
+
+| Type | Purpose |
+| --- | --- |
+| `OpsIncident` | Regional alert/notice. `severity: info \| advisory \| watch \| emergency`, optional GeoJSON `geometry`, `source` (`emergency_wa`, `shire_east_pilbara`, `main_roads_wa`, `bom_warning`), `category`, `issuedAt`, `updatedAt`, `url`. |
+| `RescueAircraft` | ADS-B track: identity, `operatorCategory`, `isPriorityRescue`, position, altitude/speed/vertical rate/heading, `distanceToYkddKm`, `bearingToYkddDeg`, `isInboundToYkdd`, `isStaleLastKnown`, `lastSeenAt`. |
+| `WeatherTelemetry` | Parsed METAR: temp, dewpoint, wind, gusts, visibility, QNH, `flightCategory` (`VFR/MVFR/IFR/LIFR/UNKNOWN`), raw METAR. |
+| `FeedHealth` | Per-source `ok \| stale \| error`, last success/attempt, last error, item count. |
+| `DashboardState` | `generatedAt`, `mockMode`, `incidents`, `aircraft`, `weather`, `health`. |
+
+### API
+
+| Endpoint | Behaviour |
+| --- | --- |
+| `GET /api/state` | Full `DashboardState` snapshot, `cache-control: no-store`. |
+| `GET /api/health` | Always `200`. Body includes `status` (`ok`/`degraded`), `service`, `uptimeSec`, `mockMode`, `generatedAt`, and the six-feed `feeds` array. Used by the container healthcheck. |
+| `GET /api/stream` | `text/event-stream`. Sends `retry: 3000`, an initial `event: state` frame, then `event: update` on every persisted change (debounced 250 ms). `: keep-alive` every 15 s. |
+
+```bash
+curl -s localhost:8085/api/health | jq .
+curl -s localhost:8085/api/state  | jq '.aircraft[] | {callsign, distanceToYkddKm}'
+curl -N localhost:8085/api/stream
+```
+
+### Rescue classification
+
+| Category | Matches |
+| --- | --- |
+| `rfds` | callsign starts `FD`, contains `RFDS`, or registration `VH-F*` / `VH-Y*` / `VH-V*` |
+| `rescue_heli` | `RESQ`, `POLAIR`, `HELI`, or `VH-WA*` |
+| `dfes_air` | `BOMBER`, `BIRDD`, `FIRE`, `SCAN` |
+| priority | any of the above, or squawk `7700` (emergency) / `7600` (radio failure) |
+
+**Inbound rule:** within 150 km, heading within ±35° of the bearing to YKDD, and either below 18,000 ft or descending faster than 300 fpm.
+
+---
+
+## 3. Local development
+
+Requirements: Node 22+ (better-sqlite3 13 requires it), npm 10+.
+
+```bash
+# terminal 1 — API with simulated data
+cd backend
+npm install
+MOCK_MODE=true npm run dev          # PowerShell: $env:MOCK_MODE='true'; npm run dev
+
+# terminal 2 — Vite dev server (proxies /api to :3001)
+cd frontend
+npm install
+npm run dev                         # http://localhost:5173
+```
+
+Production build check:
+
+```bash
+cd backend  && npx tsc -p tsconfig.json --noEmit && npm run build
+cd frontend && npx tsc -p tsconfig.json --noEmit && npm run build
+```
+
+`MOCK_MODE=true` does **not** start the live ingest workers. It seeds five regional incidents, three METAR observations, four aircraft (an inbound RFDS PC-12, a rescue AW139, a departing FIFO Fokker 100, and one permanently stale `LAST KNOWN` target) and ticks every 5 seconds so SSE updates and movement are visible immediately.
+
+---
+
+## 4. Docker Compose
+
+```bash
+cp .env.example .env
+# leave MOCK_MODE=true for a first look, then set MOCK_MODE=false for live feeds
+docker compose up -d --build
+docker compose ps
+curl -s http://127.0.0.1:8085/api/health | jq .
+```
+
+Open <http://127.0.0.1:8085>.
+
+- `gd_ops_data` is a named volume mounted at `/app/data`; SQLite survives `docker compose down` and image rebuilds (it is removed by `docker compose down -v`).
+- `frontend` waits for `backend` to pass its healthcheck (`depends_on: condition: service_healthy`).
+- The backend runs as the unprivileged `node` user with `no-new-privileges`.
+- Change the published port with `ports:` in `docker-compose.yml` if 8085 is taken.
+
+### Environment
+
+All values are optional; compose supplies the defaults shown.
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `MOCK_MODE` | `false` | `true` = simulated data, live workers disabled. |
+| `LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error`. |
+| `FLIGHT_RADIUS_KM` | `150` | Operational scope; map rings are 10/50/150. |
+| `FLIGHT_RETENTION_MIN` | `10` | LAST KNOWN retention after transponder loss. |
+| `FLIGHT_POLL_SEC` | `15` | ADS-B cadence. |
+| `EMERGENCY_POLL_SEC` | `180` | Emergency WA / BoM warnings. |
+| `SHIRE_POLL_SEC` | `900` | Shire of East Pilbara + Main Roads (SHA-256 change detection). |
+| `WEATHER_POLL_SEC` | `600` | METAR cadence. |
+| `INCIDENT_EXPIRE_HOURS` | `24` | Alerts unseen for this long are pruned. |
+| `WEATHER_STATIONS` | `YNWN,YPPD,YTEF` | METAR station list. |
+| `FLIGHT_API_URL` / `..._FALLBACK_URL` | airplanes.live / adsb.lol | `{lat}`, `{lon}`, `{radiusNm}` substituted. |
+| `EMERGENCY_WA_FEED_URL` | *(blank)* | Optional CAP/JSON/GeoJSON feed. Blank = skip source, reported `ok` with 0 items. |
+| `BOM_WA_WARNINGS_FEED_URL` | BoM WA XML | Parsed for CAP warnings. |
+| `SHIRE_URL`, `MAIN_ROADS_URL` | official sites | Scraped with Cheerio; selectors are env-tunable (`SHIRE_SELECTOR`, `MAIN_ROADS_SELECTOR`). |
+| `ALLOWED_ORIGINS` | *(blank)* | Only for split-origin dev; leave blank behind nginx. |
+
+> **ADS-B radius note.** The upstream APIs take a radius in nautical miles. The backend requests `ceil(150 / 1.852) = 81 NM` and then filters tracks client-side to the 150 km scope. Requesting 150 NM would pull ~278 km of traffic for no benefit.
+
+---
+
+## 5. Deploy from GitHub with Dockhand
+
+Dockhand builds a Compose stack from a Git repository. The exact labels vary slightly by Dockhand version; the flow below is the standard "Git-backed stack" path.
+
+1. **Push the repository.** This folder is already the repository root (`docker-compose.yml` at the top).
+   ```bash
+   git init
+   git add .
+   git commit -m "Gudai-Darri YKDD ops dashboard"
+   git branch -M main
+   git remote add origin git@github.com:<org>/<repo>.git
+   git push -u origin main
+   ```
+   Do **not** commit `.env` — only `.env.example` is tracked.
+
+2. **Prepare the host.** On the Docker host, confirm Dockhand can reach GitHub (SSH deploy key or a PAT for private repos) and that port `8085` is free.
+
+3. **Create the stack in Dockhand.**
+   - *Stacks → Add stack → Git repository.*
+   - Repository URL: `https://github.com/<org>/<repo>.git` (or the SSH URL with a deploy key).
+   - Branch: `main`.
+   - Compose file path: `docker-compose.yml`.
+   - Project name: `gudai-darri-ops`.
+   - If Dockhand asks for a working directory, use the repository root — the compose file references `./backend` and `./frontend`.
+
+4. **Set environment variables** in the stack's env editor (or upload a `.env`). Minimum for a first boot:
+   ```
+   MOCK_MODE=true
+   LOG_LEVEL=info
+   ```
+   Deploy, then open `http://<docker-host>:8085` (or tunnel it first, below). The HUD should show `MOCK DATA` and six green feed pills.
+
+5. **Switch to live feeds** by setting `MOCK_MODE=false` and redeploying. Watch the backend logs for `Gudai-Darri Ops API listening` and per-worker lines; the footer shows each source's age and status.
+
+6. **Updates.** `git push` to `main`, then *Stacks → gudai-darri-ops → Pull & redeploy* (or enable Dockhand's Git polling/webhook). Compose rebuilds the two images. The `gd_ops_data` volume is untouched.
+
+7. **Backups.** Back up the volume, not the container:
+   ```bash
+   docker run --rm -v gd_ops_data:/data -v "$PWD":/backup alpine \
+     tar czf /backup/gd_ops_data-$(date +%F).tgz -C /data .
+   ```
+
+8. **Resource notes.** The backend is small (one Node process, SQLite); 256–512 MB RAM is ample. The frontend is static nginx. No GPU, no external database.
+
+### Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| `frontend` starts before API is ready | `depends_on` healthcheck handles it; confirm `docker inspect gd-ops-backend` is `healthy`. |
+| HUD shows `RECONNECTING` forever | `curl -N http://127.0.0.1:8085/api/stream`; if it hangs after `retry: 3000` and no `event: state`, nginx buffering or a middle proxy is at fault. |
+| Feed pill is `STALE`/`ERROR` | Hover for `lastError`; upstream sites block non-browser user agents or change markup. Scrapers are best-effort. |
+| `better-sqlite3` build error | Build on `node:22-bookworm-slim` (the Dockerfile installs `python3 make g++`). |
+| No aircraft | ADS-B coverage in the Pilbara is terrestrial and sparse at low altitude; an empty scope is normal outside FIFO banks. |
+
+---
+
+## 6. Cloudflare Tunnel + Access
+
+Assumption: the domain is already on Cloudflare (nameservers delegated), and you have Zero Trust enabled (free plan is fine).
+
+### 6a. Create the tunnel (dashboard-managed, recommended)
+
+1. Cloudflare dashboard → **Zero Trust → Networks → Tunnels → Create a tunnel**.
+2. Connector type **Cloudflared**, name it e.g. `gd-ops`.
+3. Copy the connector token from the install command (`eyJhIjoi...`). Do not paste it into the repo.
+4. Run the connector. Two supported placements:
+
+   **A. Same compose project (simplest networking).** Add a `cloudflared` service on the `internal` network so it can resolve `frontend` by name:
+
+   ```yaml
+   services:
+     cloudflared:
+       image: cloudflare/cloudflared:latest
+       container_name: gd-ops-tunnel
+       restart: unless-stopped
+       command: tunnel --no-autoupdate run
+       environment:
+         TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+       networks:
+         - internal
+   ```
+   Add `CLOUDFLARE_TUNNEL_TOKEN=...` to `.env` (never commit it) and `cloudflared` to the compose file in Dockhand. Public hostname service target: `http://frontend:80`.
+
+   **B. Tunnel already running on the host.** Point it at the loopback publish: `http://127.0.0.1:8085`. If cloudflared itself runs in a different container, use `http://host.docker.internal:8085` (Linux: add `extra_hosts: ["host.docker.internal:host-gateway"]`) or join `gd-ops-internal` and use `http://frontend:80`.
+
+5. Back in the tunnel → **Public hostnames → Add a public hostname**:
+   - Subdomain: `ops`, Domain: `example.com` → `https://ops.example.com`.
+   - Service type: **HTTP**, URL: `frontend:80` (option A) or `127.0.0.1:8085` (option B).
+   - Leave TLS options at default (cloudflared terminates to plain HTTP inside the network).
+6. Visit the hostname. Cloudflare issues the edge certificate automatically. SSE passes through cloudflared; the browser may reconnect occasionally, which `EventSource` handles transparently.
+
+> If you use a locally-managed tunnel (`cloudflared tunnel create` + `config.yml`), the ingress rule is `service: http://frontend:80` (or `http://127.0.0.1:8085`), and the credentials JSON + config must live on the host, not in Git.
+
+### 6b. Put Cloudflare Access in front
+
+1. **Zero Trust → Access → Applications → Add an application → Self-hosted.**
+2. Application name `Gudai-Darri Ops`; session duration e.g. 8 hours.
+3. **Application domain:** `ops.example.com` (add `www` or additional hostnames if used). Do not protect only a path — Access protects the whole hostname, which is what you want because the app itself has no login.
+4. **Policies → Add a policy:**
+   - Name `Mine ops staff`.
+   - Action **Allow**.
+   - Include → *Emails* (list addresses) or *Groups* mapped from an IdP, or *Emails ending in* `@yourcompany.com`.
+   - Optional: require **MFA** / **WARP** in the policy's require rules.
+5. Identity provider: One-time PIN works out of the box; Okta/Entra/Google can be added under **Settings → Authentication**.
+6. Save. First visit redirects to the Cloudflare Access login, then sets a signed `CF_Authorization` cookie scoped to the hostname. The SSE connection and API calls inherit it.
+7. **Optional hardening:**
+   - **Access → Service Auth** for machine clients (curl/scripts) to obtain a `CF-Access-Client-Id/Secret` pair.
+   - **WAF → Rate limiting** on `/api/` if the hostname is broadly reachable.
+   - Block direct origin access: keep the publish loopback-only (already done) and/or firewall `8085` to the Docker host.
+   - Add `Access-Control-Allow-Origin` is **not** needed — the frontend and API share the hostname, and nginx proxies `/api/`.
+
+### 6c. Verify the public path
+
+```bash
+curl -sI https://ops.example.com                 # 302 to cloudflareaccess.com when unauthenticated
+curl -s  https://ops.example.com/api/health      # after Access login / service token
+curl -N  https://ops.example.com/api/stream      # events should arrive within seconds
+```
+
+If `event: state` does not arrive but `/api/health` works, an intermediate proxy is buffering; nginx is already configured with `proxy_buffering off`, so check any extra Cloudflare Rules (e.g. "Cache Everything") and disable caching for `/api/*`.
+
+---
+
+## 7. Frontend behaviour that matters operationally
+
+- **Map**: MapLibre GL, CARTO dark basemap with an Esri satellite toggle, YKDD airfield cross, runway 12/30, dashed labelled 10/50/150 km rings, and severity-coloured warning polygons.
+- **Aircraft**: rotated SVG markers, a 2-minute heading vector derived from ground speed, pulsing rings for rescue traffic, amber dashed styling and a `LAST KNOWN` badge for stale tracks. Selecting a row or marker opens the inspector and flies the map; incoming SSE updates never steal the camera.
+- **Selection safety**: selections resolve by id against the latest state, so a target disappearing after retention shows "TRACK NO LONGER AVAILABLE" instead of stale details.
+- **Health footer**: stream state, `MOCK DATA` when active, a pill per feed with age and status, and a `DEGRADED` chip when the stream errors.
+- **Resilience**: `useOpsStream` bootstraps from `/api/state`, then follows `/api/stream`; while the stream is down it polls the snapshot every 15 s.
+- **Escape** closes the inspector. Layer toggles cover satellite, rings, warnings, and all-vs-rescue/inbound traffic.
+
+---
+
+## 8. Verification performed
+
+| Check | Result |
+| --- | --- |
+| `backend`: `npx tsc -p tsconfig.json --noEmit` | clean |
+| `backend`: `npm run build` | emits `dist/` (CommonJS) |
+| `backend`: `MOCK_MODE=true node dist/index.js` | listening on `:3101` |
+| `GET /api/health` | `200`, six feeds `ok`, `mockMode: true` |
+| `GET /api/state` | 5 incidents, 4 aircraft, 3 METAR, 6 health entries |
+| `GET /api/stream` | `200 text/event-stream`, `retry: 3000`, `event: state` frame |
+| `frontend`: `npx tsc -p tsconfig.json --noEmit` | clean |
+| `frontend`: `npm run build` | Vite bundle ~984 kB / 277 kB gzip |
+| Browser run (Vite dev + mock API) | 4 aircraft rows, 5 incident rows, 4 aircraft markers, 5 incident markers, 3 station markers, 6 green feed pills, no console errors; drawer opens for aircraft/incidents; satellite and rescue filters apply; aircraft altitude changes across SSE ticks |
+
+**Not verified here:** `docker compose up` and `nginx` proxying, because Docker is not installed on the authoring machine. The compose file and nginx config are standard and were reviewed by hand; run the two commands in §4 on the target host as the final acceptance step.
+
+---
+
+## 9. Limitations and safety notes
+
+- **Not for life-safety use.** This is a situational-awareness aid. It is not an air traffic service, not a substitute for CTAF/company radio, and must not be used to make operational go/no-go decisions on its own.
+- **ADS-B coverage is terrestrial.** Low-altitude targets in the Pilbara drop out of receiver range. A disappearing track is *not* evidence of an accident — hence the LAST KNOWN retention and the coverage note in the inspector.
+- **Scrapers are best-effort.** Emergency WA, Shire and Main Roads markup changes can break extraction; unconfigured sources report `ok` with 0 items rather than a false error. BoM warnings come from the public WA XML feed; aviation weather is METAR from `aviationweather.gov`, not BoM aerodrome observations.
+- **METAR stations are fixed.** `WeatherTelemetry` has no coordinates, so the map places the known stations (`YNWN`, `YPPD`, `YTEF`, `YBRM`, `YPKG`) from a static table.
+- **Single writer.** One backend process owns SQLite (WAL). Do not scale the backend to multiple replicas against the same volume.
+- **No application-level auth.** Access control is delegated to Cloudflare Access (or your reverse proxy). Never expose port 8085 beyond loopback without putting an authenticating proxy in front.
+- **Time base.** All stored timestamps are UTC ISO-8601; the UI renders both AWST and UTC.
+
+---
+
+## 10. License
+
+MIT. Feed data remains subject to the terms of the originating providers (Airplanes.live, adsb.lol, BoM, Emergency WA, Main Roads WA, Shire of East Pilbara, Aviation Weather Center).
