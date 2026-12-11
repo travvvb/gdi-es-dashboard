@@ -17,9 +17,6 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-      args:
-        # Optional npm mirror/proxy; blank = registry.npmjs.org
-        NPM_REGISTRY: ${NPM_REGISTRY:-}
     container_name: gd-ops-backend
     restart: unless-stopped
     environment:
@@ -69,8 +66,6 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-      args:
-        NPM_REGISTRY: ${NPM_REGISTRY:-}
     container_name: gd-ops-frontend
     restart: unless-stopped
     depends_on:

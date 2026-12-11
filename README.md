@@ -56,7 +56,6 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
 ├── .env.example                # every tunable, safe defaults, MOCK_MODE=false last
 ├── backend/
 │   ├── Dockerfile              # node:22-bookworm build, slim runtime, non-root
-│   ├── .npmrc                  # build-time npm retries/timeouts
 │   ├── src/
 │   │   ├── index.ts            # Fastify, REST, SSE hub, poller scheduler
 │   │   ├── db.ts               # SQLite schema, upserts, retention, change bus
@@ -67,8 +66,7 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
 │   │   └── utils/              # geo, metar, classify, http, hash
 │   └── tsconfig.json           # CommonJS output (better-sqlite3 friendly)
 └── frontend/
-    ├── Dockerfile              # node:22-bookworm build → nginx:1.27-alpine
-    ├── .npmrc                  # build-time npm retries/timeouts
+    ├── Dockerfile              # node:22-alpine build → nginx:1.27-alpine
     ├── nginx.conf              # SPA + /api reverse proxy tuned for SSE
     ├── src/
     │   ├── components/         # TopHud, TacticalMap, feeds, drawer, footer
@@ -184,7 +182,6 @@ All values are optional; compose supplies the defaults shown.
 | `BOM_WA_WARNINGS_FEED_URL` | BoM WA XML | Parsed for CAP warnings. |
 | `SHIRE_URL`, `MAIN_ROADS_URL` | official sites | Scraped with Cheerio; selectors are env-tunable (`SHIRE_SELECTOR`, `MAIN_ROADS_SELECTOR`). |
 | `ALLOWED_ORIGINS` | *(blank)* | Only for split-origin dev; leave blank behind nginx. |
-| `NPM_REGISTRY` | *(blank)* | **Build-time only.** npm registry or mirror used while building both images; blank uses `registry.npmjs.org`. |
 
 > **ADS-B radius note.** The upstream APIs take a radius in nautical miles. The backend requests `ceil(150 / 1.852) = 81 NM` and then filters tracks client-side to the 150 km scope. Requesting 150 NM would pull ~278 km of traffic for no benefit.
 
@@ -208,12 +205,6 @@ Dockhand builds a Compose stack from a Git repository. The exact labels vary sli
 2. **Prepare the host.** On the Docker host, confirm Dockhand can reach GitHub (SSH deploy key or a PAT for private repos), the Docker registry (base images), the npm registry, and GitHub releases (better-sqlite3 prebuilt binaries). Port `8085` must be free.
 
    The compose file deliberately names **no images**: both services are built locally by Dockhand, so no Docker Hub repository or `docker login` is involved. Do not add `image:` back unless you intend to push and pull from a registry.
-
-   Both Dockerfiles install with `npm ci`, honour the retry/timeout settings in `backend/.npmrc` / `frontend/.npmrc`, print the resolved node/npm/registry versions, and automatically fall back to `npm install` if the lockfile is rejected. Behind a corporate proxy or an npm mirror, add `NPM_REGISTRY` to the stack environment — it is passed through as a build arg:
-
-   ```
-   NPM_REGISTRY=https://your-npm-proxy.example.com/
-   ```
 
 3. **Create the stack in Dockhand.**
    - *Stacks → Add stack → Git repository.*
@@ -247,8 +238,7 @@ Dockhand builds a Compose stack from a Git repository. The exact labels vary sli
 | Symptom | Check |
 | --- | --- |
 | `pull access denied for gudai-darri-ops-backend` | The compose file used to name images. It no longer does, so Compose builds locally; pull the latest commit and redeploy. |
-| `apt-get ... exit code 100` during build | The Dockerfile no longer calls `apt-get`. Pull the latest commit; the build stage is `node:22-bookworm`, which already includes the toolchain. |
-| `npm ci ... exit code 1` during build | Pull the latest commit: the install step now prints `node/npm/registry`, retries 6× via `.npmrc`, and falls back to `npm install` if the lockfile is rejected. If it still fails, the real npm error is in the lines above the exit code — typically registry egress or a proxy. Point `NPM_REGISTRY` at your mirror and redeploy. |
+| `apt-get ... exit code 100` during build | Verify the build host has working egress (VPN/proxy/DNS); the build stage is `node:22-bookworm`, whose toolchain requires no `apt-get`. |
 | `frontend` starts before API is ready | `depends_on` healthcheck handles it; confirm `docker inspect gd-ops-backend` is `healthy`. |
 | HUD shows `RECONNECTING` forever | `curl -N http://127.0.0.1:8085/api/stream`; if it hangs after `retry: 3000` and no `event: state`, nginx buffering or a middle proxy is at fault. |
 | Feed pill is `STALE`/`ERROR` | Hover for `lastError`; upstream sites block non-browser user agents or change markup. Scrapers are best-effort. |
