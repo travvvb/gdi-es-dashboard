@@ -151,6 +151,23 @@ export function onDatabaseChange(listener: () => void): () => void {
   };
 }
 
+/**
+ * Sources that were retired. Their rows can survive in a persisted volume from
+ * an earlier release, so drop them on startup instead of showing them forever.
+ */
+const RETIRED_SOURCES = ['shire_east_pilbara'];
+
+function purgeRetiredSources(): void {
+  if (!database) return;
+  const placeholders = RETIRED_SOURCES.map(() => '?').join(', ');
+  database
+    .prepare(`DELETE FROM incidents WHERE source IN (${placeholders})`)
+    .run(...RETIRED_SOURCES);
+  database
+    .prepare(`DELETE FROM feed_health WHERE source IN (${placeholders})`)
+    .run(...RETIRED_SOURCES);
+}
+
 export function initDb(): void {
   if (database) return;
   if (config.dbPath !== ':memory:') {
@@ -161,6 +178,7 @@ export function initDb(): void {
   database.pragma('synchronous = NORMAL');
   database.pragma('busy_timeout = 5000');
   database.exec(SCHEMA_SQL);
+  purgeRetiredSources();
 }
 
 export function closeDb(): void {
