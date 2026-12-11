@@ -22,7 +22,7 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
                      cloudflared tunnel
                               │
                     ┌─────────▼──────────┐
-   browser ────────▶│  frontend (nginx)  │  127.0.0.1:8085  →  80
+   browser ────────▶│  frontend (nginx)  │  <host-ip>:8085  →  80
                     │  static Vite bundle│
                     │  /api/ ────────────┼──┐
                     └────────────────────┘  │
@@ -43,7 +43,7 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
                     └──────────────────────────────────────┘
 ```
 
-- Only the frontend publishes a host port, and only on loopback (`127.0.0.1:8085`).
+- Only the frontend publishes a host port: `8085` on all interfaces, so a headless host is reachable from the LAN at `http://<host-ip>:8085`. The backend is never exposed.
 - The backend is reachable solely over the internal bridge network.
 - SSE is proxied with HTTP/1.1, `Connection ''`, `proxy_buffering off`, `proxy_read_timeout 3600s`, and a 15-second `: keep-alive` comment from the API.
 - SQLite (WAL mode) is the single source of truth; the API is stateless apart from the SSE client set.
@@ -99,9 +99,9 @@ Defined once in [`backend/src/schema.ts`](backend/src/schema.ts) and mirrored in
 | `GET /api/stream` | `text/event-stream`. Sends `retry: 3000`, an initial `event: state` frame, then `event: update` on every persisted change (debounced 250 ms). `: keep-alive` every 15 s. |
 
 ```bash
-curl -s localhost:8085/api/health | jq .
-curl -s localhost:8085/api/state  | jq '.aircraft[] | {callsign, distanceToYkddKm}'
-curl -N localhost:8085/api/stream
+curl -s http://<host-ip>:8085/api/health | jq .
+curl -s http://<host-ip>:8085/api/state  | jq '.aircraft[] | {callsign, distanceToYkddKm}'
+curl -N http://<host-ip>:8085/api/stream
 ```
 
 ### Rescue classification
@@ -151,15 +151,15 @@ cp .env.example .env
 # leave MOCK_MODE=true for a first look, then set MOCK_MODE=false for live feeds
 docker compose up -d --build
 docker compose ps
-curl -s http://127.0.0.1:8085/api/health | jq .
+curl -s http://<host-ip>:8085/api/health | jq .
 ```
 
-Open <http://127.0.0.1:8085>.
+Open <http://<host-ip>:8085> from any machine on the LAN (for example `http://192.168.1.208:8085`).
 
 - `gd_ops_data` is a named volume mounted at `/app/data`; SQLite survives `docker compose down` and image rebuilds (it is removed by `docker compose down -v`).
 - `frontend` waits for `backend` to pass its healthcheck (`depends_on: condition: service_healthy`).
 - The backend runs as the unprivileged `node` user with `no-new-privileges`.
-- Change the published port with `ports:` in `docker-compose.yml` if 8085 is taken.
+- Change the published port with `ports:` in `docker-compose.yml` if 8085 is taken. There is no app-level login, so on a LAN anyone who can reach the host can read the dashboard — restrict it with a host firewall, and use Cloudflare Access when you expose it beyond the site network.
 
 ### Environment
 
@@ -219,7 +219,7 @@ Dockhand builds a Compose stack from a Git repository. The exact labels vary sli
    MOCK_MODE=true
    LOG_LEVEL=info
    ```
-   Deploy, then open `http://<docker-host>:8085` (or tunnel it first, below). The HUD should show `MOCK DATA` and six green feed pills.
+   Deploy, then open `http://<host-ip>:8085` from a machine on the LAN. The HUD should show `MOCK DATA` and six green feed pills.
 
 5. **Switch to live feeds** by setting `MOCK_MODE=false` and redeploying. Watch the backend logs for `Gudai-Darri Ops API listening` and per-worker lines; the footer shows each source's age and status.
 
@@ -274,7 +274,7 @@ Assumption: the domain is already on Cloudflare (nameservers delegated), and you
    ```
    Add `CLOUDFLARE_TUNNEL_TOKEN=...` to `.env` (never commit it) and `cloudflared` to the compose file in Dockhand. Public hostname service target: `http://frontend:80`.
 
-   **B. Tunnel already running on the host.** Point it at the loopback publish: `http://127.0.0.1:8085`. If cloudflared itself runs in a different container, use `http://host.docker.internal:8085` (Linux: add `extra_hosts: ["host.docker.internal:host-gateway"]`) or join `gd-ops-internal` and use `http://frontend:80`.
+   **B. Tunnel already running on the host.** Point it at the published port: `http://127.0.0.1:8085`. If cloudflared itself runs in a different container, use `http://host.docker.internal:8085` (Linux: add `extra_hosts: ["host.docker.internal:host-gateway"]`) or join `gd-ops-internal` and use `http://frontend:80`.
 
 5. Back in the tunnel → **Public hostnames → Add a public hostname**:
    - Subdomain: `ops`, Domain: `example.com` → `https://ops.example.com`.
@@ -299,7 +299,7 @@ Assumption: the domain is already on Cloudflare (nameservers delegated), and you
 7. **Optional hardening:**
    - **Access → Service Auth** for machine clients (curl/scripts) to obtain a `CF-Access-Client-Id/Secret` pair.
    - **WAF → Rate limiting** on `/api/` if the hostname is broadly reachable.
-   - Block direct origin access: keep the publish loopback-only (already done) and/or firewall `8085` to the Docker host.
+   - Block wider exposure: firewall `8085` to the site LAN (or the Docker host only) and rely on Cloudflare Access for anything beyond it.
    - Add `Access-Control-Allow-Origin` is **not** needed — the frontend and API share the hostname, and nginx proxies `/api/`.
 
 ### 6c. Verify the public path
@@ -350,7 +350,7 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 - **Scrapers are best-effort.** Emergency WA, Shire and Main Roads markup changes can break extraction; unconfigured sources report `ok` with 0 items rather than a false error. BoM warnings come from the public WA XML feed; aviation weather is METAR from `aviationweather.gov`, not BoM aerodrome observations.
 - **METAR stations are fixed.** `WeatherTelemetry` has no coordinates, so the map places the known stations (`YNWN`, `YPPD`, `YTEF`, `YBRM`, `YPKG`) from a static table.
 - **Single writer.** One backend process owns SQLite (WAL). Do not scale the backend to multiple replicas against the same volume.
-- **No application-level auth.** Access control is delegated to Cloudflare Access (or your reverse proxy). Never expose port 8085 beyond loopback without putting an authenticating proxy in front.
+- **No application-level auth.** Access control is delegated to Cloudflare Access (or your reverse proxy). Port 8085 is published on the host's interfaces for LAN use, so keep the host on a trusted network and firewall the port; never forward it to the internet.
 - **Time base.** All stored timestamps are UTC ISO-8601; the UI renders both AWST and UTC.
 
 ---

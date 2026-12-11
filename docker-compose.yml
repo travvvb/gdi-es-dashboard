@@ -2,7 +2,7 @@
 # GUDAI-DARRI // YKDD OPS
 # Self-hosted situational awareness stack for Dockhand / Docker Compose.
 #
-#   frontend  http://127.0.0.1:8085   (nginx + static bundle)
+#   frontend  http://<host-ip>:8085   (nginx + static bundle)
 #   backend   internal only           (Fastify API + SSE + ingest workers)
 #
 # Publish only the frontend. Cloudflare Tunnel should target
@@ -72,8 +72,10 @@ services:
       backend:
         condition: service_healthy
     ports:
-      # Loopback-only by design: reach it through cloudflared, not the LAN.
-      - "127.0.0.1:8085:80"
+      # Headless host: published on all interfaces so the LAN can reach it at
+      # http://192.168.1.208:8085. The app has no login of its own — keep it on
+      # a trusted network, firewall 8085, and/or put Cloudflare Access in front.
+      - "8085:80"
     networks:
       - internal
     healthcheck:
