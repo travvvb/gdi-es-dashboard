@@ -14,8 +14,22 @@ FROM node:22-bookworm AS build
 
 WORKDIR /app
 
-COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+ENV NPM_CONFIG_AUDIT=false \
+    NPM_CONFIG_FUND=false \
+    NPM_CONFIG_UPDATE_NOTIFIER=false
+
+# Optional: point the build at a mirror, e.g.
+#   docker compose build --build-arg NPM_REGISTRY=https://npmproxy.local/
+ARG NPM_REGISTRY=
+
+COPY package.json package-lock.json .npmrc ./
+
+RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi \
+    && echo "node $(node -v) / npm $(npm -v) / registry $(npm config get registry)" \
+    && (npm ci --no-audit --no-fund --foreground-scripts \
+        || { echo "--- npm ci failed, retrying with npm install ---"; \
+             rm -rf node_modules; \
+             npm install --no-audit --no-fund --foreground-scripts; })
 
 COPY tsconfig.json ./
 COPY src ./src
