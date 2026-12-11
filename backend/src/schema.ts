@@ -86,6 +86,38 @@ export interface WeatherTelemetry {
   rawMetar?: string;
 }
 
+export type MovementDirection = 'arrival' | 'departure';
+
+export type MovementStatus =
+  | 'scheduled'
+  | 'enroute'
+  | 'departed'
+  | 'arrived'
+  | 'cancelled';
+
+/**
+ * A scheduled IFR movement at YKDD, scraped from the public FlightAware
+ * airport board. YKDD is a low-traffic FIFO aerodrome, so the board generally
+ * exposes only the next movement in each direction.
+ */
+export interface AirportMovement {
+  id: string;
+  ident: string;
+  direction: MovementDirection;
+  aircraftType?: string;
+  /** ICAO of the other aerodrome (YPPH, YANG, ...). */
+  counterpartIcao?: string;
+  counterpartLabel: string;
+  /**
+   * Arrival time at YKDD for arrivals, departure time from YKDD for
+   * departures. ISO-8601 UTC.
+   */
+  scheduledAt: string;
+  status: MovementStatus;
+  url?: string;
+  updatedAt: string; // ISO-8601 UTC
+}
+
 export type FeedStatus = 'ok' | 'stale' | 'error';
 
 export interface FeedHealth {
@@ -103,6 +135,9 @@ export interface DashboardState {
   mockMode: boolean;
   incidents: OpsIncident[];
   aircraft: RescueAircraft[];
+  movements: AirportMovement[];
+  /** Look-ahead used to populate `movements`, in hours. */
+  movementWindowHours: number;
   weather: WeatherTelemetry[];
   health: FeedHealth[];
 }

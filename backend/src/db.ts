@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config';
 import type {
+  AirportMovement,
   DashboardState,
   FeedHealth,
   FeedStatus,
@@ -82,6 +83,20 @@ CREATE TABLE IF NOT EXISTS weather (
   raw_metar       TEXT,
   updated_at      TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS movements (
+  id                TEXT PRIMARY KEY,
+  ident             TEXT NOT NULL,
+  direction         TEXT NOT NULL,
+  aircraft_type     TEXT,
+  counterpart_icao  TEXT,
+  counterpart_label TEXT NOT NULL DEFAULT '',
+  scheduled_at      TEXT NOT NULL,
+  status            TEXT NOT NULL,
+  url               TEXT,
+  updated_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_movements_scheduled ON movements (scheduled_at);
 
 CREATE TABLE IF NOT EXISTS feed_health (
   source          TEXT PRIMARY KEY,
@@ -468,6 +483,98 @@ export function upsertWeather(items: WeatherTelemetry[]): number {
   return items.length;
 }
 
+/* -------------------------------- Movements ------------------------------- */
+
+interface MovementRow {
+  id: string;
+  ident: string;
+  direction: AirportMovement['direction'];
+  aircraft_type: string | null;
+  counterpart_icao: string | null;
+  counterpart_label: string;
+  scheduled_at: string;
+  status: AirportMovement['status'];
+  url: string | null;
+  updated_at: string;
+}
+
+function mapMovement(row: MovementRow): AirportMovement {
+  return {
+    id: row.id,
+    ident: row.ident,
+    direction: row.direction,
+    ...(row.aircraft_type ? { aircraftType: row.aircraft_type } : {}),
+    ...(row.counterpart_icao ? { counterpartIcao: row.counterpart_icao } : {}),
+    counterpartLabel: row.counterpart_label,
+    scheduledAt: row.scheduled_at,
+    status: row.status,
+    ...(row.url ? { url: row.url } : {}),
+    updatedAt: row.updated_at,
+  };
+}
+
+const UPSERT_MOVEMENT_SQL = `
+INSERT INTO movements (
+  id, ident, direction, aircraft_type, counterpart_icao, counterpart_label,
+  scheduled_at, status, url, updated_at
+) VALUES (
+  @id, @ident, @direction, @aircraftType, @counterpartIcao, @counterpartLabel,
+  @scheduledAt, @status, @url, @updatedAt
+)
+ON CONFLICT(id) DO UPDATE SET
+  ident             = excluded.ident,
+  direction         = excluded.direction,
+  aircraft_type     = excluded.aircraft_type,
+  counterpart_icao  = excluded.counterpart_icao,
+  counterpart_label = excluded.counterpart_label,
+  scheduled_at      = excluded.scheduled_at,
+  status            = excluded.status,
+  url               = excluded.url,
+  updated_at        = excluded.updated_at
+`;
+
+export function upsertMovements(items: AirportMovement[]): number {
+  if (items.length === 0) return 0;
+  const db = getDb();
+  const upsert = stmt(UPSERT_MOVEMENT_SQL);
+  const run = db.transaction((records: AirportMovement[]) => {
+    for (const m of records) {
+      upsert.run({
+        id: m.id,
+        ident: m.ident,
+        direction: m.direction,
+        aircraftType: m.aircraftType ?? null,
+        counterpartIcao: m.counterpartIcao ?? null,
+        counterpartLabel: m.counterpartLabel,
+        scheduledAt: m.scheduledAt,
+        status: m.status,
+        url: m.url ?? null,
+        updatedAt: m.updatedAt,
+      });
+    }
+  });
+  run(items);
+  notifyChange();
+  return items.length;
+}
+
+/**
+ * Movements inside the operational look-ahead window, plus anything that
+ * departed in the last 15 minutes so the panel does not drop a flight the
+ * moment it goes airborne.
+ */
+export function getUpcomingMovements(windowHours: number): AirportMovement[] {
+  const from = new Date(Date.now() - 15 * 60_000).toISOString();
+  const to = new Date(Date.now() + windowHours * 3_600_000).toISOString();
+  return (
+    stmt(
+      `SELECT * FROM movements
+       WHERE scheduled_at >= ? AND scheduled_at <= ? AND status != 'cancelled'
+       ORDER BY scheduled_at ASC`
+    ).all(from, to) as MovementRow[]
+  ).map(mapMovement);
+}
+
 /* ------------------------------- Feed health ------------------------------- */
 
 export interface FeedHealthInput {
@@ -585,6 +692,8 @@ export function getState(): DashboardState {
     mockMode: config.mockMode,
     incidents,
     aircraft,
+    movements: getUpcomingMovements(config.schedule.windowHours),
+    movementWindowHours: config.schedule.windowHours,
     weather,
     health: getFeedHealth(),
   };
@@ -592,13 +701,18 @@ export function getState(): DashboardState {
 
 /* --------------------------------- Pruning -------------------------------- */
 
-export function pruneAll(): { incidents: number; aircraft: number } {
+export function pruneAll(): {
+  incidents: number;
+  aircraft: number;
+  movements: number;
+} {
   const unseenCutoff = new Date(
     Date.now() - config.incidentExpireHours * 3_600_000
   ).toISOString();
   const aircraftCutoff = new Date(
     Date.now() - config.flight.retentionMin * 60_000
   ).toISOString();
+  const movementCutoff = new Date(Date.now() - 12 * 3_600_000).toISOString();
 
   const incidents = stmt('DELETE FROM incidents WHERE last_seen_at < ?').run(
     unseenCutoff
@@ -606,6 +720,9 @@ export function pruneAll(): { incidents: number; aircraft: number } {
   const aircraft = stmt('DELETE FROM aircraft WHERE last_live_at < ?').run(
     aircraftCutoff
   ).changes;
-  if (incidents || aircraft) notifyChange();
-  return { incidents, aircraft };
+  const movements = stmt('DELETE FROM movements WHERE scheduled_at < ?').run(
+    movementCutoff
+  ).changes;
+  if (incidents || aircraft || movements) notifyChange();
+  return { incidents, aircraft, movements };
 }

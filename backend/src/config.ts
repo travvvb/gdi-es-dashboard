@@ -113,6 +113,23 @@ export const config = {
     ),
     timeoutMs: envNumber('WEATHER_FETCH_TIMEOUT_MS', 15000),
   },
+
+  /**
+   * Scheduled IFR movements at YKDD. The only keyless source with upcoming
+   * arrivals/departures for this private aerodrome is the public FlightAware
+   * airport board, so this is a best-effort HTML scrape.
+   */
+  schedule: {
+    enabled: envBool('SCHEDULE_ENABLED', true),
+    pollSec: envNumber('SCHEDULE_POLL_SEC', 300),
+    windowHours: envNumber('SCHEDULE_WINDOW_HOURS', 12),
+    airport: envString('SCHEDULE_AIRPORT_ICAO', 'YKDD'),
+    urlTemplate: envString(
+      'FLIGHTAWARE_AIRPORT_URL',
+      'https://www.flightaware.com/live/airport/{icao}'
+    ),
+    timeoutMs: envNumber('SCHEDULE_FETCH_TIMEOUT_MS', 20000),
+  },
 } as const;
 
 export type AppConfig = typeof config;

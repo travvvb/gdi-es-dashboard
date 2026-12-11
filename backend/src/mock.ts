@@ -10,10 +10,16 @@ import {
   recordFeedHealth,
   syncAircraft,
   upsertIncidents,
+  upsertMovements,
   upsertWeather,
 } from './db';
 import type { IncidentRecord } from './db';
-import type { OperatorCategory, RescueAircraft, WeatherTelemetry } from './schema';
+import type {
+  AirportMovement,
+  OperatorCategory,
+  RescueAircraft,
+  WeatherTelemetry,
+} from './schema';
 import {
   circlePolygon,
   destinationPoint,
@@ -35,6 +41,11 @@ const FEEDS = [
   { source: 'shire_east_pilbara', label: 'Shire of East Pilbara', staleAfterMs: 1_800_000 },
   { source: 'main_roads_wa', label: 'Main Roads WA', staleAfterMs: 1_800_000 },
   { source: 'bom_weather', label: 'METAR · YNWN / Pilbara', staleAfterMs: 900_000 },
+  {
+    source: 'flightaware_schedule',
+    label: 'FlightAware · YKDD movements',
+    staleAfterMs: 900_000,
+  },
 ] as const;
 
 /* ---------------------------------- Incidents --------------------------------- */
@@ -311,6 +322,41 @@ function buildMockWeather(): WeatherTelemetry[] {
   }));
 }
 
+/* ---------------------------------- Movements --------------------------------- */
+
+function buildMockMovements(): AirportMovement[] {
+  const at = (minutesAhead: number): string =>
+    new Date(Date.now() + minutesAhead * 60_000).toISOString();
+  const stamp = new Date().toISOString();
+
+  return [
+    {
+      id: 'VOZ9355-arrival-mock',
+      ident: 'VOZ9355',
+      direction: 'arrival',
+      aircraftType: 'E290',
+      counterpartIcao: 'YPPH',
+      counterpartLabel: 'Perth Intl (PER)',
+      scheduledAt: at(170),
+      status: 'scheduled',
+      url: 'https://www.flightaware.com/live/airport/YKDD',
+      updatedAt: stamp,
+    },
+    {
+      id: 'VOZ9368-departure-mock',
+      ident: 'VOZ9368',
+      direction: 'departure',
+      aircraftType: 'E290',
+      counterpartIcao: 'YPPH',
+      counterpartLabel: 'Perth Intl (PER)',
+      scheduledAt: at(245),
+      status: 'scheduled',
+      url: 'https://www.flightaware.com/live/airport/YKDD',
+      updatedAt: stamp,
+    },
+  ];
+}
+
 /* --------------------------------- Simulation -------------------------------- */
 
 let timer: NodeJS.Timeout | null = null;
@@ -331,7 +377,9 @@ function tick(): void {
           ? 3
           : feed.source === 'emergency_wa'
             ? 2
-            : 1;
+            : feed.source === 'flightaware_schedule'
+              ? 2
+              : 1;
     recordFeedHealth({
       source: feed.source,
       label: feed.label,
@@ -346,6 +394,7 @@ export function startMockMode(): () => void {
   if (!seeded) {
     upsertIncidents(buildMockIncidents());
     upsertWeather(buildMockWeather());
+    upsertMovements(buildMockMovements());
     seeded = true;
   }
   tick();

@@ -17,6 +17,7 @@ const SHORT_LABEL: Record<string, string> = {
   bom_weather: 'METAR',
   shire_east_pilbara: 'SHIRE',
   main_roads_wa: 'MAIN ROADS',
+  flightaware_schedule: 'FLT SCHED',
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -24,6 +25,21 @@ const STATUS_LABEL: Record<string, string> = {
   stale: 'STALE',
   error: 'ERROR',
 };
+
+function buildStamp(): string {
+  const date = new Date(__BUILD_STAMP__);
+  if (Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat('en-AU', {
+    timeZone: 'Australia/Perth',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+    .format(date)
+    .toUpperCase();
+}
 
 export function HealthFooter({
   health,
@@ -73,6 +89,9 @@ export function HealthFooter({
             DEGRADED
           </span>
         )}
+        <span className="health-build" title={`Frontend build ${__BUILD_STAMP__}`}>
+          BUILD {buildStamp()}
+        </span>
         <span className="health-updated">
           {generatedAt
             ? `SYNC ${fmtClock(new Date(generatedAt), 'Australia/Perth')} AWST`

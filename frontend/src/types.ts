@@ -76,6 +76,30 @@ export interface WeatherTelemetry {
   rawMetar?: string;
 }
 
+export type MovementDirection = 'arrival' | 'departure';
+
+export type MovementStatus =
+  | 'scheduled'
+  | 'enroute'
+  | 'departed'
+  | 'arrived'
+  | 'cancelled';
+
+/** Scheduled IFR movement at YKDD, from the public FlightAware board. */
+export interface AirportMovement {
+  id: string;
+  ident: string;
+  direction: MovementDirection;
+  aircraftType?: string;
+  counterpartIcao?: string;
+  counterpartLabel: string;
+  /** Arrival time at YKDD, or departure time from YKDD. ISO-8601 UTC. */
+  scheduledAt: string;
+  status: MovementStatus;
+  url?: string;
+  updatedAt: string;
+}
+
 export type FeedStatus = 'ok' | 'stale' | 'error';
 
 export interface FeedHealth {
@@ -93,6 +117,8 @@ export interface DashboardState {
   mockMode: boolean;
   incidents: OpsIncident[];
   aircraft: RescueAircraft[];
+  movements: AirportMovement[];
+  movementWindowHours: number;
   weather: WeatherTelemetry[];
   health: FeedHealth[];
 }

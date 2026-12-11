@@ -3,6 +3,7 @@ import { AircraftPanel } from './components/AircraftPanel';
 import { HealthFooter } from './components/HealthFooter';
 import { IncidentFeed } from './components/IncidentFeed';
 import { InspectorDrawer } from './components/InspectorDrawer';
+import { MovementsPanel } from './components/MovementsPanel';
 import { TacticalMap } from './components/TacticalMap';
 import { TopHud } from './components/TopHud';
 import { useOpsStream } from './hooks/useOpsStream';
@@ -77,6 +78,10 @@ export default function App() {
             aircraft={state?.aircraft ?? []}
             selectedId={selectedAircraftId}
             onSelect={focusEntity}
+          />
+          <MovementsPanel
+            movements={state?.movements ?? []}
+            windowHours={state?.movementWindowHours ?? 12}
           />
           <IncidentFeed
             incidents={state?.incidents ?? []}

@@ -22,6 +22,7 @@ import {
 import { startMockMode } from './mock';
 import { pollEmergencyFeeds } from './workers/emergencyWa';
 import { pollFlights } from './workers/flights';
+import { pollSchedule } from './workers/schedule';
 import { pollShireAndRoads } from './workers/shireScraper';
 import { pollWeather } from './workers/weather';
 
@@ -209,12 +210,17 @@ async function main(): Promise<void> {
       startPoller('emergency', config.emergency.pollSec, pollEmergencyFeeds, 2_500, app.log)
     );
     pollers.push(startPoller('shire', config.shire.pollSec, pollShireAndRoads, 4_000, app.log));
+    if (config.schedule.enabled) {
+      pollers.push(
+        startPoller('schedule', config.schedule.pollSec, pollSchedule, 6_000, app.log)
+      );
+    }
   }
 
   const pruneTimer = setInterval(() => {
     try {
       const removed = pruneAll();
-      if (removed.incidents || removed.aircraft) {
+      if (removed.incidents || removed.aircraft || removed.movements) {
         app.log.info(removed, 'pruned stale records');
       }
     } catch (err) {
