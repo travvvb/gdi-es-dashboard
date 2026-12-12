@@ -19,6 +19,8 @@ import type {
   FireDangerRating,
   OpsIncident,
   RescueAircraft,
+  WeatherForecast,
+  WeatherForecastDay,
   WeatherTelemetry,
 } from './schema';
 
@@ -120,6 +122,15 @@ CREATE TABLE IF NOT EXISTS fire_danger (
   forecast_for    TEXT NOT NULL,
   source          TEXT NOT NULL,
   updated_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS weather_forecast (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  location   TEXT NOT NULL,
+  issued_at  TEXT NOT NULL,
+  days_json  TEXT NOT NULL,
+  source     TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS feed_health (
@@ -566,6 +577,60 @@ export function upsertWeather(items: WeatherTelemetry[]): number {
   return items.length;
 }
 
+/* ---------------------------- Weather forecast ---------------------------- */
+
+interface ForecastRow {
+  location: string;
+  issued_at: string;
+  days_json: string;
+  source: string;
+}
+
+const UPSERT_FORECAST_SQL = `
+INSERT INTO weather_forecast (id, location, issued_at, days_json, source, updated_at)
+VALUES (1, @location, @issuedAt, @daysJson, @source, @now)
+ON CONFLICT(id) DO UPDATE SET
+  location   = excluded.location,
+  issued_at  = excluded.issued_at,
+  days_json  = excluded.days_json,
+  source     = excluded.source,
+  updated_at = excluded.updated_at
+`;
+
+export function upsertForecast(forecast: WeatherForecast): void {
+  stmt(UPSERT_FORECAST_SQL).run({
+    location: forecast.location,
+    issuedAt: forecast.issuedAt,
+    daysJson: JSON.stringify(forecast.days),
+    source: forecast.source,
+    now: new Date().toISOString(),
+  });
+  notifyChange();
+}
+
+export function getForecast(): WeatherForecast | null {
+  const row = stmt(
+    'SELECT location, issued_at, days_json, source FROM weather_forecast WHERE id = 1'
+  ).get() as ForecastRow | undefined;
+  if (!row) return null;
+
+  let days: WeatherForecastDay[] = [];
+  try {
+    const parsed = JSON.parse(row.days_json) as unknown;
+    if (Array.isArray(parsed)) days = parsed as WeatherForecastDay[];
+  } catch {
+    return null;
+  }
+  if (days.length === 0) return null;
+
+  return {
+    location: row.location,
+    issuedAt: row.issued_at,
+    source: row.source,
+    days,
+  };
+}
+
 /* ------------------------------- Fire danger ------------------------------ */
 
 interface FireDangerRow {
@@ -870,6 +935,7 @@ export function getState(): DashboardState {
     movements: getUpcomingMovements(config.schedule.windowHours),
     movementWindowHours: config.schedule.windowHours,
     weather,
+    forecast: getForecast(),
     fireDanger: getFireDanger(),
     health: getFeedHealth(),
   };

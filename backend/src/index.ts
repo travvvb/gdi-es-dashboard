@@ -23,6 +23,7 @@ import { startMockMode } from './mock';
 import { pollEmergencyFeeds } from './workers/emergencyWa';
 import { pollFireDanger } from './workers/fireDanger';
 import { pollFlights } from './workers/flights';
+import { pollForecast } from './workers/forecast';
 import { ensureHotspotOverlay, pollHotspots } from './workers/hotspots';
 import { pollRoads } from './workers/roadsScraper';
 import { pollSchedule } from './workers/schedule';
@@ -234,6 +235,9 @@ async function main(): Promise<void> {
     );
     pollers.push(
       startPoller('fire-danger', config.fireDanger.pollSec, pollFireDanger, 3_200, app.log)
+    );
+    pollers.push(
+      startPoller('forecast', config.forecast.pollSec, pollForecast, 3_600, app.log)
     );
     pollers.push(startPoller('roads', config.roads.pollSec, pollRoads, 4_000, app.log));
     pollers.push(

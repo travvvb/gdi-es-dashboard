@@ -172,6 +172,21 @@ export const config = {
   },
 
   /**
+   * Daily area forecast for the YKDD coordinates. Open-Meteo is keyless and
+   * returns WMO codes, temperature range, rain probability and peak wind for
+   * the aerodrome; the BoM public API blocks non-browser clients.
+   */
+  forecast: {
+    pollSec: envNumber('FORECAST_POLL_SEC', 1800),
+    urlTemplate: envString(
+      'FORECAST_URL',
+      'https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&daily=weather_code,temperature_2m_min,temperature_2m_max,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,wind_direction_10m_dominant&timezone=Australia%2FPerth&forecast_days={days}&wind_speed_unit=kn'
+    ),
+    days: envNumber('FORECAST_DAYS', 4),
+    timeoutMs: envNumber('FORECAST_TIMEOUT_MS', 15000),
+  },
+
+  /**
    * Scheduled IFR movements at YKDD. The only keyless source with upcoming
    * arrivals/departures for this private aerodrome is the public FlightAware
    * airport board, so this is a best-effort HTML scrape.

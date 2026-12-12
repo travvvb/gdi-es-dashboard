@@ -52,6 +52,18 @@ export function fmtTime(date: Date, timeZone: string): string {
   }).format(date);
 }
 
+/** Short weekday label for an AWST calendar date (YYYY-MM-DD). */
+export function fmtWeekday(dateStr: string): string {
+  const date = new Date(`${dateStr}T00:00:00+08:00`);
+  if (Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat('en-AU', {
+    timeZone: 'Australia/Perth',
+    weekday: 'short',
+  })
+    .format(date)
+    .toUpperCase();
+}
+
 export function fmtDateTime(iso: string | null | undefined, timeZone = 'Australia/Perth'): string {
   if (!iso) return '—';
   const date = new Date(iso);

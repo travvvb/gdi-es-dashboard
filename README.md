@@ -8,6 +8,7 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
  Anchors      YKDD  -22.5043, 119.0768   RWY 12/30   rings 20 / 80 / 100 km
  Scope        All ingested and displayed data sits inside the 100 km ring
  Weather      YKDD METAR on-aerodrome; YBRY and YCHK in-ring stations
+ Forecast     YKDD 4-day Open-Meteo outlook (temps, rain chance, wind)
  Fire danger  Emergency WA day-0 rating for Central Pilbara (WA_FW047)
  Hotspots     MyFireWatch satellite detections, clipped to the 100 km ring
  Clock        AWST (UTC+8), live
@@ -73,7 +74,7 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
 │   │   ├── schema.ts           # shared data contracts (source of truth)
 │   │   ├── config.ts           # env parsing + defaults
 │   │   ├── mock.ts             # deterministic simulated Pilbara picture
-│   │   ├── workers/            # flights, emergencyWa, fireDanger, hotspots, roads, weather, schedule
+│   │   ├── workers/            # flights, emergencyWa, fireDanger, forecast, hotspots, roads, weather, schedule
 │   │   └── utils/              # geo, metar, classify, http, hash
 │   └── tsconfig.json           # CommonJS output (better-sqlite3 friendly)
 └── frontend/
@@ -98,10 +99,11 @@ Defined once in [`backend/src/schema.ts`](backend/src/schema.ts) and mirrored in
 | `OpsIncident` | Regional alert/notice. `severity: info \| advisory \| watch \| emergency`, optional GeoJSON `geometry`, `source` (`emergency_wa`, `main_roads_wa`, `bom_warning`), `category`, `issuedAt`, `updatedAt`, `url`. |
 | `RescueAircraft` | ADS-B track: identity, `operatorCategory`, `isPriorityRescue`, position, altitude/speed/vertical rate/heading, `distanceToYkddKm`, `bearingToYkddDeg`, `isInboundToYkdd`, `isStaleLastKnown`, `trail` (recent observed positions), `lastSeenAt`. |
 | `WeatherTelemetry` | Parsed METAR: temp, dewpoint, wind, gusts, visibility, QNH, `flightCategory` (`VFR/MVFR/IFR/LIFR/UNKNOWN`), raw METAR. |
+| `WeatherForecast` | Daily outlook for YKDD: `location`, `issuedAt`, `source`, and `days[]` with `date` (AWST), WMO `code`, `summary`, min/max °C, rain chance/sum, dominant wind. |
 | `FireDangerRating` | Emergency WA day-0 rating for the configured fire weather area: `area` (`WA_FW047`), `areaName`, `rating`, `behaviourIndex`, `issuedAt`, `forecastFor` (AWST date), `source`. |
 | `AirportMovement` | Scheduled YKDD movement: `direction` (`arrival`/`departure`), ident, aircraft type, counterpart aerodrome, `scheduledAt` (arrival or departure time at YKDD), `status` (`scheduled/enroute/departed/arrived/cancelled`), source URL. |
 | `FeedHealth` | Per-source `ok \| stale \| error`, last success/attempt, last error, item count. |
-| `DashboardState` | `generatedAt`, `mockMode`, `incidents`, `aircraft`, `movements`, `movementWindowHours`, `weather`, `fireDanger`, `health`. |
+| `DashboardState` | `generatedAt`, `mockMode`, `incidents`, `aircraft`, `movements`, `movementWindowHours`, `weather`, `forecast`, `fireDanger`, `health`. |
 
 ### API
 
@@ -154,7 +156,7 @@ cd backend  && npx tsc -p tsconfig.json --noEmit && npm run build
 cd frontend && npx tsc -p tsconfig.json --noEmit && npm run build
 ```
 
-`MOCK_MODE=true` does **not** start the live ingest workers. It seeds four regional incidents, three in-ring METAR observations (YKDD, YBRY, YCHK), a simulated `High` Central Pilbara fire danger rating, four aircraft (an inbound RFDS PC-12, a rescue AW139, a departing FIFO Fokker 100, and one permanently stale `LAST KNOWN` target) and ticks every 5 seconds so SSE updates and movement are visible immediately.
+`MOCK_MODE=true` does **not** start the live ingest workers. It seeds four regional incidents, three in-ring METAR observations (YKDD, YBRY, YCHK), a simulated 4-day YKDD forecast, a simulated `High` Central Pilbara fire danger rating, four aircraft (an inbound RFDS PC-12, a rescue AW139, a departing FIFO Fokker 100, and one permanently stale `LAST KNOWN` target) and ticks every 5 seconds so SSE updates and movement are visible immediately.
 
 ---
 
@@ -194,6 +196,9 @@ All values are optional; compose supplies the defaults shown.
 | `MYFIREWATCH_LAYER` | `layer7_fhs_last_0_72.shp` | Hotspot age layer (0-72 h). |
 | `ROADS_POLL_SEC` | `900` | Main Roads WA (SHA-256 change detection). |
 | `WEATHER_POLL_SEC` | `600` | METAR cadence. |
+| `FORECAST_POLL_SEC` | `1800` | Open-Meteo daily forecast cadence. |
+| `FORECAST_DAYS` | `4` | Days requested and displayed. |
+| `FORECAST_URL` | Open-Meteo daily endpoint | `{lat}`, `{lon}`, `{days}` substituted; WMO codes, rain and wind units are fixed by the template. |
 | `SCHEDULE_ENABLED` | `true` | Enables the FlightAware YKDD movements worker. |
 | `SCHEDULE_POLL_SEC` | `300` | Movements board cadence. |
 | `SCHEDULE_WINDOW_HOURS` | `12` | How far ahead the movements panel looks. |
@@ -343,7 +348,7 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 
 - **Map**: MapLibre GL, Esri Dark Gray Canvas basemap (keyless) with an Esri satellite toggle, YKDD airfield cross, runway 12/30, dashed labelled 20/80/100 km rings, major-road overlay highlighted inside 80 km, severity-coloured warning polygons, MyFireWatch hotspots clipped to the 100 km ring, static Auski Roadhouse / Youngaleena Bunlima waypoints, and every registered airstrip inside the 100 km ring (OurAirports, closed strips removed).
 - **Aircraft**: rotated SVG markers, a 2-minute heading vector derived from ground speed, a 20-minute observed trail drawn behind each track, pulsing rings for rescue traffic, amber dashed styling and a `LAST KNOWN` badge for stale tracks. Selecting a row or marker opens the inspector and flies the map; incoming SSE updates never steal the camera.
-- **Weather and fire danger**: the HUD shows YKDD's own METAR (temperature, wind, QNH, flight category) and the Emergency WA day-0 fire danger rating for Central Pilbara; in-ring stations are also plotted on the map.
+- **Weather, forecast and fire danger**: the HUD shows YKDD's own METAR (temperature, wind, QNH, flight category), the next three days of the YKDD forecast (max/min °C and rain chance) and the Emergency WA day-0 fire danger rating for Central Pilbara. Opening the YKDD station shows the full 4-day table (summary, temperatures, rain chance, dominant wind). In-ring stations are also plotted on the map.
 - **Hotspots**: the backend renders the MyFireWatch WMS layer for the 100 km bbox and serves a transparent PNG. The frontend clips it to the true ring on canvas before display, so corner detections outside the scope never appear.
 - **Selection safety**: selections resolve by id against the latest state, so a target disappearing after retention shows "TRACK NO LONGER AVAILABLE" instead of stale details.
 - **Movements**: the left panel lists inbound and outbound YKDD movements for the next 12 h (arrival/departure flag, AWST time, countdown, status, and the counterpart aerodrome) from the public FlightAware board. Rows link to the flight's history page. An empty list renders "NO SCHEDULED MOVEMENTS · NEXT 12H" because YKDD is a low-traffic FIFO strip.
@@ -360,12 +365,13 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 | `backend`: `npx tsc -p tsconfig.json --noEmit` | clean |
 | `backend`: `npm run build` | emits `dist/` (CommonJS) |
 | `backend`: `MOCK_MODE=true node dist/index.js` | listening on `:3101` |
-| `GET /api/health` | `200`, seven feeds `ok`, `mockMode: true` |
-| `GET /api/state` | 3 in-scope incidents, 4 aircraft, 2 movements (`movementWindowHours: 12`), 3 METAR (`YKDD`,`YBRY`,`YCHK`), Central Pilbara fire danger, 7 health entries |
+| `GET /api/health` | `200`, eight feeds `ok`, `mockMode: true` |
+| `GET /api/state` | 3 in-scope incidents, 4 aircraft, 2 movements (`movementWindowHours: 12`), 3 METAR (`YKDD`,`YBRY`,`YCHK`), 4-day forecast, Central Pilbara fire danger, 8 health entries |
 | `GET /api/stream` | `200 text/event-stream`, `retry: 3000`, `event: state` frame |
 | Live METAR | AWC batch plus VATSIM fallback confirmed for the three in-ring stations `YKDD`, `YBRY`, `YCHK` |
 | Live Emergency WA | Public JSON API polled with strict 100 km scope; all out-of-ring geometry (e.g. `120.25,-20.86`, ~310 km) dropped |
 | Live fire danger | `WA_FW047` Central Pilbara day-0 rating parsed (`Moderate`, behaviour index `19`, forecast `2026-12-12`) |
+| Live forecast | Open-Meteo 4-day YKDD outlook parsed (temps, WMO summary, rain chance, wind) |
 | Live MyFireWatch | WMS `GetMap` rendered for the 100 km bbox, served as `image/png` (6.8 KB), `x-scope-bbox` present |
 | Airstrip dataset | 28 registered strips filtered to 17 inside the 100 km ring; YBRY nearest |
 | Live ADS-B | `adsb.lol` returned HTTP 200 and merged cleanly with the airplanes.live failover |
@@ -384,6 +390,7 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 - **Feed integrations are best-effort.** Emergency WA API field changes, MyFireWatch WMS changes or Main Roads GeoService changes can break parsing; unconfigured sources report `ok` with 0 items rather than a false error. Emergency WA incidents/warnings and fire-danger ratings come from its public JSON API, road incidents from the Main Roads WebEOC feature service, BoM warnings from the public WA XML feed, bushfire hotspots from the MyFireWatch MapProxy WMS, and aviation weather is METAR from `aviationweather.gov` with a VATSIM mirror for stations AWC omits.
 - **Movements are an indicative timetable, not an AODB.** There is no public API for YKDD, so the worker scrapes the keyless FlightAware airport board (`airportBoard` arrivals/departures/enroute/scheduled tables). It exposes only the handful of rows FlightAware publishes, can lag or flip status late, and is subject to FlightAware's terms of use. Treat times as a planning aid and confirm with company radio/ops; a blocked scrape surfaces as a `STALE`/`ERROR` pill, not fake data.
 - **METAR stations are fixed.** `WeatherTelemetry` has no coordinates, so the map places the known in-ring stations (`YKDD`, `YBRY`, `YCHK`) from a static table.
+- **The forecast is model guidance, not an aerodrome TAF.** Open-Meteo is keyless and returns grid-scale daily values for the YKDD coordinates; it does not replace the BoM TAF, and convective cells, dust and local terrain effects can differ materially from the point forecast.
 - **Hotspots are satellite detections, not confirmed fires.** MyFireWatch pixels can include industry flares, prescribed burns and false positives, and the public service exposes only a WMS raster. Treat the layer as a cue to check official warnings, not as an incident feed.
 - **Fire danger is a forecast-area rating.** Emergency WA publishes one day-0 rating for the whole Central Pilbara area (`WA_FW047`); it is not site-specific and can change when the forecast is reissued.
 - **Single writer.** One backend process owns SQLite (WAL). Do not scale the backend to multiple replicas against the same volume.

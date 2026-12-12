@@ -12,6 +12,7 @@ import {
   fmtFpm,
   fmtKt,
   fmtQnh,
+  fmtWeekday,
   OPERATOR_LABEL,
   SEVERITY_COLOR,
   SEVERITY_LABEL,
@@ -34,6 +35,7 @@ import type {
   EntityRef,
   OpsIncident,
   RescueAircraft,
+  WeatherForecast,
   WeatherTelemetry,
 } from '../types';
 
@@ -145,7 +147,15 @@ function IncidentDetail({ incident, now }: { incident: OpsIncident; now: number 
   );
 }
 
-function StationDetail({ station, now }: { station: WeatherTelemetry; now: number }) {
+function StationDetail({
+  station,
+  now,
+  forecast,
+}: {
+  station: WeatherTelemetry;
+  now: number;
+  forecast: WeatherForecast | null;
+}) {
   return (
     <>
       <div className="drawer-badges">
@@ -171,6 +181,37 @@ function StationDetail({ station, now }: { station: WeatherTelemetry; now: numbe
           ['FLIGHT CATEGORY', station.flightCategory],
         ]}
       />
+
+      {station.stationId === 'YKDD' && forecast && forecast.days.length > 0 && (
+        <div className="drawer-section">
+          <span className="section-label">YKDD 4-DAY FORECAST</span>
+          <div className="forecast-table">
+            {forecast.days.map((day, index) => (
+              <div className="forecast-table-row" key={day.date}>
+                <span className={`forecast-table-day ${index === 0 ? 'is-today' : ''}`}>
+                  {index === 0 ? 'TODAY' : fmtWeekday(day.date)}
+                </span>
+                <span className="forecast-table-summary">{day.summary}</span>
+                <span className="forecast-table-temp">
+                  {day.maxTempC === null ? '—' : `${Math.round(day.maxTempC)}°`}
+                  <span className="forecast-table-min">
+                    {day.minTempC === null ? '—' : `${Math.round(day.minTempC)}°`}
+                  </span>
+                </span>
+                <span className="forecast-table-rain">
+                  {day.rainChancePct === null ? '—' : `${Math.round(day.rainChancePct)}%`}
+                </span>
+                <span className="forecast-table-wind">
+                  {fmtDeg(day.windDirDeg)} {fmtKt(day.windSpeedKt)}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="forecast-foot">
+            {forecast.source} · issued {fmtDateTime(forecast.issuedAt)}
+          </div>
+        </div>
+      )}
 
       {station.rawMetar && (
         <div className="drawer-section">
@@ -291,7 +332,7 @@ export function InspectorDrawer({ state, selection, onClose }: InspectorDrawerPr
       if (station) {
         title = `${station.stationId} · ${station.stationName}`;
         subtitle = `FLIGHT CATEGORY ${station.flightCategory}`;
-        body = <StationDetail station={station} now={now} />;
+        body = <StationDetail station={station} now={now} forecast={state.forecast} />;
       } else {
         title = 'STATION UNAVAILABLE';
         subtitle = 'No observation stored';

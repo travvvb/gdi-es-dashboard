@@ -7,6 +7,7 @@ import {
   fmtDeg,
   fmtKt,
   fmtQnh,
+  fmtWeekday,
 } from '../lib/format';
 import type { DashboardState } from '../types';
 
@@ -52,6 +53,7 @@ export function TopHud({ state, connected }: TopHudProps) {
 
   const fireDanger = state?.fireDanger ?? null;
   const fireColor = fireDangerColor(fireDanger?.rating);
+  const forecast = state?.forecast ?? null;
 
   return (
     <header className="hud">
@@ -116,6 +118,41 @@ export function TopHud({ state, connected }: TopHudProps) {
           </div>
         ) : (
           <div className="wx-pill is-empty">YKDD // NO METAR</div>
+        )}
+      </div>
+
+      <div className="hud-forecast" title={forecast ? `${forecast.location} · ${forecast.source}` : 'No forecast available'}>
+        <div className="forecast-head">
+          <span className="forecast-kicker">FORECAST</span>
+          <span className="forecast-source">{forecast ? forecast.source : 'NO DATA'}</span>
+        </div>
+        {forecast && forecast.days.length > 0 ? (
+          <div className="forecast-days">
+            {forecast.days.slice(0, 3).map((day, index) => (
+              <div
+                className={`forecast-day ${index === 0 ? 'is-today' : ''}`}
+                key={day.date}
+                title={`${day.summary} · ${day.rainChancePct === null ? '—' : `${Math.round(day.rainChancePct)}%`} rain · ${day.rainMm === null ? '—' : `${day.rainMm.toFixed(1)} mm`}`}
+              >
+                <span className="forecast-date">
+                  {index === 0 ? 'TODAY' : fmtWeekday(day.date)}
+                </span>
+                <span className="forecast-temp">
+                  <span className="forecast-max">
+                    {day.maxTempC === null ? '—' : `${Math.round(day.maxTempC)}°`}
+                  </span>
+                  <span className="forecast-min">
+                    {day.minTempC === null ? '—' : `${Math.round(day.minTempC)}°`}
+                  </span>
+                </span>
+                <span className="forecast-rain">
+                  {day.rainChancePct === null ? '—' : `${Math.round(day.rainChancePct)}%`}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="forecast-empty">NO FORECAST</div>
         )}
       </div>
 

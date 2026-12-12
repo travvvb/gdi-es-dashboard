@@ -10,6 +10,7 @@ import {
   recordFeedHealth,
   syncAircraft,
   upsertFireDanger,
+  upsertForecast,
   upsertIncidents,
   upsertMovements,
   upsertWeather,
@@ -20,6 +21,7 @@ import type {
   FireDangerRating,
   OperatorCategory,
   RescueAircraft,
+  WeatherForecast,
   WeatherTelemetry,
 } from './schema';
 import {
@@ -43,6 +45,7 @@ const FEEDS = [
   { source: 'bom_warning', label: 'BoM WA warnings', staleAfterMs: 600_000 },
   { source: 'main_roads_wa', label: 'Main Roads WA', staleAfterMs: 1_800_000 },
   { source: 'bom_weather', label: 'METAR · YKDD / Pilbara', staleAfterMs: 900_000 },
+  { source: 'weather_forecast', label: 'Forecast · YKDD 4-day', staleAfterMs: 3_600_000 },
   {
     source: 'flightaware_schedule',
     label: 'FlightAware · YKDD movements',
@@ -327,6 +330,69 @@ function buildMockWeather(): WeatherTelemetry[] {
   }));
 }
 
+/* --------------------------------- Forecast ---------------------------------- */
+
+/** AWST calendar date for a day offset from now (WA is UTC+8 all year). */
+function awstDate(offsetDays: number): string {
+  return new Date(Date.now() + 8 * 3_600_000 + offsetDays * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
+function buildMockForecast(): WeatherForecast {
+  return {
+    location: 'YKDD · Gudai-Darri Mine Airport',
+    issuedAt: new Date(Date.now() - 26 * 60_000).toISOString(),
+    source: 'Open-Meteo (simulated)',
+    days: [
+      {
+        date: awstDate(0),
+        code: 0,
+        summary: 'Clear',
+        minTempC: 27.4,
+        maxTempC: 42.7,
+        rainChancePct: 10,
+        rainMm: 0,
+        windDirDeg: 290,
+        windSpeedKt: 13.7,
+      },
+      {
+        date: awstDate(1),
+        code: 1,
+        summary: 'Mainly clear',
+        minTempC: 28.5,
+        maxTempC: 45.1,
+        rainChancePct: 0,
+        rainMm: 0,
+        windDirDeg: 287,
+        windSpeedKt: 10.3,
+      },
+      {
+        date: awstDate(2),
+        code: 2,
+        summary: 'Partly cloudy',
+        minTempC: 29.3,
+        maxTempC: 45.7,
+        rainChancePct: 2,
+        rainMm: 0,
+        windDirDeg: 285,
+        windSpeedKt: 15.6,
+      },
+      {
+        date: awstDate(3),
+        code: 51,
+        summary: 'Drizzle',
+        minTempC: 26.0,
+        maxTempC: 42.2,
+        rainChancePct: 18,
+        rainMm: 0.6,
+        windDirDeg: 1,
+        windSpeedKt: 9.4,
+      },
+    ],
+  };
+}
+
 /* -------------------------------- Fire danger -------------------------------- */
 
 function buildMockFireDanger(): FireDangerRating {
@@ -395,11 +461,13 @@ function tick(): void {
         ? aircraft.length
         : feed.source === 'bom_weather'
           ? 6
-          : feed.source === 'emergency_wa'
-            ? 2
-            : feed.source === 'flightaware_schedule'
+          : feed.source === 'weather_forecast'
+            ? 4
+            : feed.source === 'emergency_wa'
               ? 2
-              : 1;
+              : feed.source === 'flightaware_schedule'
+                ? 2
+                : 1;
     recordFeedHealth({
       source: feed.source,
       label: feed.label,
@@ -414,6 +482,7 @@ export function startMockMode(): () => void {
   if (!seeded) {
     upsertIncidents(buildMockIncidents());
     upsertWeather(buildMockWeather());
+    upsertForecast(buildMockForecast());
     upsertFireDanger(buildMockFireDanger());
     upsertMovements(buildMockMovements());
     seeded = true;

@@ -68,7 +68,7 @@ export interface RescueAircraft {
   isInboundToYkdd: boolean;
   /**
    * True when the transponder has been out of contact for up to
-   * FLIGHT_RETENTION_MIN minutes (default 10) inside the 150 km scope.
+   * FLIGHT_RETENTION_MIN minutes (default 10) inside the 100 km scope.
    * Position/heading/altitude are the last known values.
    */
   isStaleLastKnown: boolean;
@@ -95,6 +95,30 @@ export interface WeatherTelemetry {
   qnhHpa: number | null;
   flightCategory: FlightCategory;
   rawMetar?: string;
+}
+
+/** One daily forecast step for the YKDD area. */
+export interface WeatherForecastDay {
+  /** AWST calendar date (YYYY-MM-DD). */
+  date: string;
+  /** WMO weather interpretation code. */
+  code: number | null;
+  /** Human label derived from `code` (Clear, Partly cloudy, Rain, ...). */
+  summary: string;
+  minTempC: number | null;
+  maxTempC: number | null;
+  rainChancePct: number | null;
+  rainMm: number | null;
+  windDirDeg: number | null;
+  windSpeedKt: number | null;
+}
+
+export interface WeatherForecast {
+  location: string;
+  /** When the forecast provider was polled, ISO-8601 UTC. */
+  issuedAt: string;
+  source: string;
+  days: WeatherForecastDay[];
 }
 
 export type MovementDirection = 'arrival' | 'departure';
@@ -165,6 +189,7 @@ export interface DashboardState {
   /** Look-ahead used to populate `movements`, in hours. */
   movementWindowHours: number;
   weather: WeatherTelemetry[];
+  forecast: WeatherForecast | null;
   fireDanger: FireDangerRating | null;
   health: FeedHealth[];
 }

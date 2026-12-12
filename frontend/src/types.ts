@@ -84,6 +84,30 @@ export interface WeatherTelemetry {
   rawMetar?: string;
 }
 
+/** One daily forecast step for the YKDD area. */
+export interface WeatherForecastDay {
+  /** AWST calendar date (YYYY-MM-DD). */
+  date: string;
+  /** WMO weather interpretation code. */
+  code: number | null;
+  /** Human label derived from `code` (Clear, Partly cloudy, Rain, ...). */
+  summary: string;
+  minTempC: number | null;
+  maxTempC: number | null;
+  rainChancePct: number | null;
+  rainMm: number | null;
+  windDirDeg: number | null;
+  windSpeedKt: number | null;
+}
+
+export interface WeatherForecast {
+  location: string;
+  /** When the forecast provider was polled, ISO-8601 UTC. */
+  issuedAt: string;
+  source: string;
+  days: WeatherForecastDay[];
+}
+
 export type MovementDirection = 'arrival' | 'departure';
 
 export type MovementStatus =
@@ -140,6 +164,7 @@ export interface DashboardState {
   movements: AirportMovement[];
   movementWindowHours: number;
   weather: WeatherTelemetry[];
+  forecast: WeatherForecast | null;
   fireDanger: FireDangerRating | null;
   health: FeedHealth[];
 }
