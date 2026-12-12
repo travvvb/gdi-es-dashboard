@@ -247,7 +247,7 @@ Dockhand builds a Compose stack from a Git repository. The exact labels vary sli
    MOCK_MODE=true
    LOG_LEVEL=info
    ```
-   Deploy, then open `http://<host-ip>:8085` from a machine on the LAN. The HUD should show `MOCK DATA` and seven green feed pills.
+   Deploy, then open `http://<host-ip>:8085` from a machine on the LAN. The HUD should show `MOCK DATA` and eight green feed pills.
 
 5. **Switch to live feeds** by setting `MOCK_MODE=false` and redeploying. Watch the backend logs for `Gudai-Darri Ops API listening` and per-worker lines; the footer shows each source's age and status.
 
