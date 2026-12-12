@@ -24,9 +24,10 @@ import {
   bearingDeg,
   geometryAnchor,
   haversineKm,
+  PLACES,
   YKDD,
 } from '../lib/geo';
-import type { Airstrip } from '../lib/geo';
+import type { Airstrip, Place } from '../lib/geo';
 import type { ReactNode } from 'react';
 import type {
   DashboardState,
@@ -70,7 +71,7 @@ function AircraftDetail({ aircraft, now }: { aircraft: RescueAircraft; now: numb
           <strong>LAST KNOWN — TRANSPONDER LOST</strong>
           <p>
             No ADS-B contact for {timeAgo(aircraft.lastSeenAt, now)}. Position, heading and
-            altitude are frozen at last contact and retained for 10 minutes inside the 150 km
+            altitude are frozen at last contact and retained for 10 minutes inside the 100 km
             scope under the low-altitude Pilbara coverage rule.
           </p>
         </div>
@@ -180,9 +181,9 @@ function StationDetail({ station, now }: { station: WeatherTelemetry; now: numbe
 
       <div className="drawer-note">
         <span className="note-title">AVIATION WEATHER</span>
-        YKDD now reports its own METAR. Newman (YNWN) remains available as the regional
-        reference and fallback, approximately 126 km south-east of the mine. Local terrain,
-        dust and convective activity can still differ from either report.
+        YKDD reports its own METAR. Only stations inside the 100 km operating ring are shown;
+        local terrain, dust and convective activity can still differ from the aerodrome
+        report.
       </div>
     </>
   );
@@ -196,7 +197,7 @@ function AirstripDetail({ airstrip }: { airstrip: Airstrip }) {
     <>
       <div className="drawer-badges">
         <span className="badge badge-op">AIRSTRIP</span>
-        <span className="badge badge-op">WITHIN 150 KM</span>
+        <span className="badge badge-op">WITHIN 100 KM</span>
       </div>
 
       <Rows
@@ -216,6 +217,37 @@ function AirstripDetail({ airstrip }: { airstrip: Airstrip }) {
         Private, mining and station strips in the Pilbara may be unlicensed, unlit or closed
         without notice. Strip condition, access and PPR requirements must be confirmed with the
         operator before use.
+      </div>
+    </>
+  );
+}
+
+function PlaceDetail({ place }: { place: Place }) {
+  const distanceKm = haversineKm(YKDD, place);
+  const bearing = bearingDeg(YKDD, place);
+
+  return (
+    <>
+      <div className="drawer-badges">
+        <span className="badge badge-op">
+          {place.kind === 'community' ? 'COMMUNITY' : 'ROADHOUSE'}
+        </span>
+        <span className="badge badge-op">WITHIN 100 KM</span>
+      </div>
+
+      <Rows
+        rows={[
+          ['NAME', place.name],
+          ['TYPE', place.kind === 'community' ? 'ABORIGINAL COMMUNITY' : 'TRAVELLER SERVICES'],
+          ['DIST TO YKDD', fmtDistance(distanceKm)],
+          ['BRG FROM YKDD', `${fmtDeg(bearing)} ${compass(bearing)}`],
+          ['COORDINATES', fmtCoord(place.lat, place.lon)],
+        ]}
+      />
+
+      <div className="drawer-note">
+        <span className="note-title">LOCAL WAYPOINT</span>
+        {place.note}
       </div>
     </>
   );
@@ -264,9 +296,20 @@ export function InspectorDrawer({ state, selection, onClose }: InspectorDrawerPr
         title = 'STATION UNAVAILABLE';
         subtitle = 'No observation stored';
       }
+    } else if (selection.kind === 'place') {
+      const place = PLACES.find((p) => p.id === selection.id);
+      kindLabel = 'PLACE // LOCAL WAYPOINT';
+      if (place) {
+        title = place.name;
+        subtitle = `${place.kind === 'community' ? 'COMMUNITY' : 'ROADHOUSE'} · ${fmtDistance(haversineKm(YKDD, place))} FROM YKDD`;
+        body = <PlaceDetail place={place} />;
+      } else {
+        title = 'PLACE NOT FOUND';
+        subtitle = 'Static waypoint dataset updated?';
+      }
     } else {
       const airstrip = AIRSTRIPS.find((a) => a.ident === selection.id);
-      kindLabel = 'AIRSTRIP // 150 KM SCOPE';
+      kindLabel = 'AIRSTRIP // 100 KM SCOPE';
       if (airstrip) {
         title = airstrip.name;
         subtitle = `${airstrip.ident} · ${fmtDistance(haversineKm(YKDD, airstrip))} FROM YKDD`;

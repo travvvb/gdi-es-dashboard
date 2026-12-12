@@ -58,7 +58,7 @@ export function AircraftPanel({ aircraft, selectedId, onSelect }: AircraftPanelP
         {sorted.length === 0 ? (
           <div className="empty-state">
             <span className="empty-cross">+</span>
-            NO TRACKED TRAFFIC INSIDE 150 KM
+            NO TRACKED TRAFFIC INSIDE 100 KM
           </div>
         ) : (
           sorted.map((ac) => {

@@ -7,7 +7,7 @@ import { MovementsPanel } from './components/MovementsPanel';
 import { TacticalMap } from './components/TacticalMap';
 import { TopHud } from './components/TopHud';
 import { useOpsStream } from './hooks/useOpsStream';
-import { AIRSTRIPS, geometryAnchor, WEATHER_STATIONS } from './lib/geo';
+import { AIRSTRIPS, geometryAnchor, PLACES, WEATHER_STATIONS } from './lib/geo';
 import type { EntityRef, FlyTarget, LayerState } from './types';
 
 export default function App() {
@@ -18,6 +18,9 @@ export default function App() {
     satellite: false,
     rings: true,
     warnings: true,
+    roads: true,
+    hotspots: true,
+    places: true,
     airstrips: true,
     traffic: 'all',
   });
@@ -51,6 +54,12 @@ export default function App() {
         if (airstrip) {
           coords = { lat: airstrip.lat, lon: airstrip.lon };
           zoom = 10.2;
+        }
+      } else if (ref.kind === 'place') {
+        const place = PLACES.find((p) => p.id === ref.id);
+        if (place) {
+          coords = { lat: place.lat, lon: place.lon };
+          zoom = 11.2;
         }
       } else {
         coords = WEATHER_STATIONS[ref.id] ?? null;

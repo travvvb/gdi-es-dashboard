@@ -8,6 +8,12 @@ export interface LatLon {
 export const YKDD: LatLon = { lat: -22.5043, lon: 119.0768 };
 export const YKDD_ICAO = 'YKDD';
 export const YKDD_RUNWAY = '12/30';
+/** Outer operational scope: nothing outside this radius is ingested or drawn. */
+export const SCOPE_RADIUS_KM = 100;
+/** Inner emphasis ring: major roads are brightened inside this radius. */
+export const HIGHLIGHT_RADIUS_KM = 80;
+/** Range rings drawn on the tactical map, kilometres. */
+export const RING_RADII_KM = [20, HIGHLIGHT_RADIUS_KM, SCOPE_RADIUS_KM] as const;
 /** TRUE bearing of runway 12 threshold. */
 export const RUNWAY_BEARING = 123;
 /** Gudai-Darri runway is ~2.6 km sealed. */
@@ -64,6 +70,35 @@ export function circlePolygon(center: LatLon, radiusKm: number, steps = 128): Po
   return { type: 'Polygon', coordinates: [ring] };
 }
 
+export interface Bbox {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+}
+
+/** Axis-aligned lon/lat bounds of a great-circle ring. */
+export function circleBbox(center: LatLon, radiusKm: number, steps = 720): Bbox {
+  let west = Number.POSITIVE_INFINITY;
+  let south = Number.POSITIVE_INFINITY;
+  let east = Number.NEGATIVE_INFINITY;
+  let north = Number.NEGATIVE_INFINITY;
+  const safeSteps = Math.max(32, steps);
+  for (let i = 0; i < safeSteps; i += 1) {
+    const p = destinationPoint(center, (i / safeSteps) * 360, radiusKm);
+    if (p.lon < west) west = p.lon;
+    if (p.lon > east) east = p.lon;
+    if (p.lat < south) south = p.lat;
+    if (p.lat > north) north = p.lat;
+  }
+  return { west, south, east, north };
+}
+
+/** Bounding box of the outer 100 km operating ring. */
+export function scopeBbox(): Bbox {
+  return circleBbox(YKDD, SCOPE_RADIUS_KM);
+}
+
 /** Runway centreline endpoints for the 12/30 strip. */
 export function runwayEndpoints(): [LatLon, LatLon] {
   const half = RUNWAY_LENGTH_KM / 2;
@@ -73,16 +108,11 @@ export function runwayEndpoints(): [LatLon, LatLon] {
   ];
 }
 
-/** Known coords for map-placed METAR stations. */
+/** Known coords for map-placed METAR stations (in-ring stations only). */
 export const WEATHER_STATIONS: Record<string, LatLon> = {
   YKDD: { lat: -22.5043, lon: 119.0768 },
   YBRY: { lat: -22.67389, lon: 119.16611 },
   YCHK: { lat: -22.3543, lon: 119.6426 },
-  YNWN: { lat: -23.4178, lon: 119.803 },
-  YPPD: { lat: -20.3778, lon: 118.6264 },
-  YTEF: { lat: -21.715, lon: 122.229 },
-  YBRM: { lat: -17.9614, lon: 122.235 },
-  YPKG: { lat: -30.7894, lon: 121.4617 },
 };
 
 /** Initial great-circle bearing from `a` to `b`, degrees true. */
@@ -108,11 +138,11 @@ export interface Airstrip {
 }
 
 /**
- * Other aerodromes within the 150 km YKDD ring, derived from the public
- * OurAirports dataset (closed strips removed). Static geography, so it does not
- * need to ship in DashboardState.
+ * Aerodrome candidates derived from the public OurAirports dataset (closed
+ * strips removed). Static geography, so it does not need to ship in
+ * DashboardState. Only strips inside the outer 100 km ring are exported.
  */
-export const AIRSTRIPS: Airstrip[] = [
+const AIRSTRIP_CANDIDATES: Airstrip[] = [
   { ident: 'YBRY', icao: 'YBRY', name: 'Barimunya Airport', lat: -22.67389, lon: 119.16611, elevationFt: 2082 },
   { ident: 'YFDF', icao: 'YFDF', name: 'Fortescue - Dave Forrest Aerodrome', lat: -22.29075, lon: 119.43714, elevationFt: 1555 },
   { ident: 'YCWA', icao: 'YCWA', name: 'Coondewanna Airport', lat: -22.96667, lon: 118.81333, elevationFt: 2300 },
@@ -143,32 +173,191 @@ export const AIRSTRIPS: Airstrip[] = [
   { ident: 'AU-0637', name: 'Corunna Downs Airport', lat: -21.46212, lon: 119.85369 },
 ];
 
-/** Rough anchor point for any GeoJSON geometry (mean of vertices). */
+/** Only airstrips inside the outer ring are exposed to the UI. */
+export const AIRSTRIPS: Airstrip[] = AIRSTRIP_CANDIDATES.filter(
+  (strip) => haversineKm(YKDD, strip) <= SCOPE_RADIUS_KM
+).sort((a, b) => haversineKm(YKDD, a) - haversineKm(YKDD, b));
+
+export interface Place {
+  id: string;
+  /** Full display name. */
+  name: string;
+  /** Compact map label. */
+  short: string;
+  kind: 'roadhouse' | 'community';
+  lat: number;
+  lon: number;
+  note: string;
+}
+
+/**
+ * Fixed community / traveller waypoints inside the operating scope. These are
+ * static geography, not live feeds, and are shown for orientation only.
+ *
+ * Auski coordinates validated against OpenStreetMap (Auski Tourist Village,
+ * Wittenoom-Munjina Road, Mulga Downs WA 6751). Youngaleena Bunlima is the
+ * community gazetted in the Mulga Downs area, north-west of YKDD.
+ */
+export const PLACES: Place[] = [
+  {
+    id: 'youngaleena-bunlima',
+    name: 'Youngaleena Bunlima Community',
+    short: 'YOUNGALEENA',
+    kind: 'community',
+    lat: -22.2985,
+    lon: 118.5268,
+    note:
+      'Aboriginal community in the Mulga Downs area, north-west of YKDD and inside the 80 km ring. Treat as a sensitive community location; no operational status is published here.',
+  },
+  {
+    id: 'auski-roadhouse',
+    name: 'Auski Roadhouse',
+    short: 'AUSKI',
+    kind: 'roadhouse',
+    lat: -22.3768,
+    lon: 118.6904,
+    note:
+      'Roadhouse and traveller services at the Fortescue River crossing on the Great Northern Highway, at the Wittenoom–Munjina Road turn-off. Useful fuel and welfare stop on the western access corridor.',
+  },
+];
+
+type Position = [number, number];
+
+function positionAnchor(position: number[] | undefined): LatLon | null {
+  if (!position || !Number.isFinite(position[0]) || !Number.isFinite(position[1])) {
+    return null;
+  }
+  return { lat: position[1], lon: position[0] };
+}
+
+function meanAnchor(positions: Position[]): LatLon | null {
+  if (positions.length === 0) return null;
+  let lat = 0;
+  let lon = 0;
+  for (const [x, y] of positions) {
+    lon += x;
+    lat += y;
+  }
+  lat /= positions.length;
+  lon /= positions.length;
+  return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
+}
+
+/** Area-weighted centroid of a linear ring (planar approximation). */
+function ringCentroid(ring: Position[]): LatLon | null {
+  if (ring.length === 0) return null;
+  let twiceArea = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < ring.length; i += 1) {
+    const [x0, y0] = ring[i];
+    const [x1, y1] = ring[(i + 1) % ring.length];
+    const cross = x0 * y1 - x1 * y0;
+    twiceArea += cross;
+    cx += (x0 + x1) * cross;
+    cy += (y0 + y1) * cross;
+  }
+  if (Math.abs(twiceArea) < 1e-12) return meanAnchor(ring);
+  return { lat: cy / (3 * twiceArea), lon: cx / (3 * twiceArea) };
+}
+
+function ringArea(ring: Position[]): number {
+  let twiceArea = 0;
+  for (let i = 0; i < ring.length; i += 1) {
+    const [x0, y0] = ring[i];
+    const [x1, y1] = ring[(i + 1) % ring.length];
+    twiceArea += x0 * y1 - x1 * y0;
+  }
+  return Math.abs(twiceArea) / 2;
+}
+
+function lineLength(line: Position[]): number {
+  const scale = Math.cos((YKDD.lat * Math.PI) / 180);
+  let total = 0;
+  for (let i = 1; i < line.length; i += 1) {
+    total += Math.hypot((line[i][0] - line[i - 1][0]) * scale, line[i][1] - line[i - 1][1]);
+  }
+  return total;
+}
+
+/** Point at half the line's length, so curved lines do not drift off-shape. */
+function lineAnchor(line: Position[]): LatLon | null {
+  if (line.length === 0) return null;
+  if (line.length === 1) return positionAnchor(line[0]);
+  const scale = Math.cos((YKDD.lat * Math.PI) / 180);
+  const lengths: number[] = [];
+  let total = 0;
+  for (let i = 1; i < line.length; i += 1) {
+    const dx = (line[i][0] - line[i - 1][0]) * scale;
+    const dy = line[i][1] - line[i - 1][1];
+    const length = Math.hypot(dx, dy);
+    lengths.push(length);
+    total += length;
+  }
+  if (total <= 0) return positionAnchor(line[0]);
+  let travelled = 0;
+  for (let i = 0; i < lengths.length; i += 1) {
+    const next = travelled + lengths[i];
+    if (next >= total / 2) {
+      const ratio = (total / 2 - travelled) / lengths[i];
+      const [x0, y0] = line[i];
+      const [x1, y1] = line[i + 1];
+      return { lat: y0 + (y1 - y0) * ratio, lon: x0 + (x1 - x0) * ratio };
+    }
+    travelled = next;
+  }
+  return positionAnchor(line[line.length - 1]);
+}
+
+/**
+ * Stable anchor point for a GeoJSON geometry.
+ *
+ * Polygons use the area-weighted centroid of their largest ring, which keeps a
+ * marker centred on the area instead of being pulled toward a dense cluster of
+ * vertices. Points, lines and collections have dedicated fallbacks.
+ */
 export function geometryAnchor(geometry: Geometry | null): LatLon | null {
   if (!geometry) return null;
 
-  const points: LatLon[] = [];
-  const walk = (coords: unknown): void => {
-    if (!Array.isArray(coords)) return;
-    if (typeof coords[0] === 'number' && typeof coords[1] === 'number') {
-      points.push({ lat: coords[1] as number, lon: coords[0] as number });
-      return;
+  switch (geometry.type) {
+    case 'Point':
+      return positionAnchor(geometry.coordinates);
+    case 'MultiPoint':
+      return meanAnchor(geometry.coordinates as Position[]);
+    case 'LineString':
+      return lineAnchor(geometry.coordinates as Position[]);
+    case 'MultiLineString': {
+      const lines = geometry.coordinates as Position[][];
+      const longest = lines.reduce<Position[]>(
+        (best, line) => (lineLength(line) > lineLength(best) ? line : best),
+        lines[0] ?? []
+      );
+      return lineAnchor(longest);
     }
-    for (const child of coords) walk(child);
-  };
-
-  if (geometry.type === 'GeometryCollection') {
-    for (const child of geometry.geometries) {
-      const anchor = geometryAnchor(child);
-      if (anchor) points.push(anchor);
+    case 'Polygon': {
+      const outer = geometry.coordinates[0] as Position[] | undefined;
+      return outer ? ringCentroid(outer) : null;
     }
-  } else {
-    walk((geometry as { coordinates?: unknown }).coordinates);
+    case 'MultiPolygon': {
+      const polygons = geometry.coordinates as Position[][][];
+      const largest = polygons.reduce<Position[]>(
+        (best, polygon) =>
+          ringArea(polygon[0] ?? []) > ringArea(best) ? polygon[0] ?? [] : best,
+        polygons[0]?.[0] ?? []
+      );
+      return ringCentroid(largest);
+    }
+    case 'GeometryCollection': {
+      const polygon = geometry.geometries.find(
+        (child) => child.type === 'Polygon' || child.type === 'MultiPolygon'
+      );
+      if (polygon) return geometryAnchor(polygon);
+      const anchors = geometry.geometries
+        .map((child) => geometryAnchor(child))
+        .filter((anchor): anchor is LatLon => anchor !== null);
+      return anchors.length ? meanAnchor(anchors.map((a) => [a.lon, a.lat])) : null;
+    }
+    default:
+      return null;
   }
-
-  if (points.length === 0) return null;
-  return {
-    lat: points.reduce((sum, p) => sum + p.lat, 0) / points.length,
-    lon: points.reduce((sum, p) => sum + p.lon, 0) / points.length,
-  };
 }

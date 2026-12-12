@@ -18,7 +18,7 @@ import {
 import { errorMessage, fetchJson } from '../utils/http';
 
 export const ADSB_SOURCE = 'adsb';
-export const ADSB_LABEL = 'ADS-B · airplanes.live';
+export const ADSB_LABEL = 'ADS-B · adsb.lol / airplanes.live';
 const STALE_AFTER_MS = Math.max(60_000, config.flight.pollSec * 4_000);
 const INBOUND_ANGLE_TOLERANCE_DEG = 35;
 
@@ -38,6 +38,8 @@ export interface AdsbAircraft {
   geom_rate?: number | string;
   lat?: number | string;
   lon?: number | string;
+  /** Seconds since the position was last observed by the provider. */
+  seen_pos?: number | string;
   squawk?: string;
 }
 
@@ -111,7 +113,7 @@ export interface InboundInput {
   verticalRateFpm: number | null;
 }
 
-/** Inbound rule: <=150 km, heading within ±35° of YKDD, low or descending. */
+/** Inbound rule: <=100 km, heading within ±35° of YKDD, low or descending. */
 export function isInboundToYkdd(input: InboundInput): boolean {
   if (input.distanceKm > config.flight.radiusKm) return false;
   if (input.headingDeg === null) return false;
@@ -138,7 +140,7 @@ export function parseAdsbResponse(data: AdsbResponse, seenAt = new Date()): Resc
 
     const position = { lat, lon };
     const distanceKm = haversineKm(ykdd, position);
-    if (distanceKm > config.flight.radiusKm + 5) continue;
+    if (distanceKm > config.flight.radiusKm) continue;
 
     const bearingToYkddDeg = initialBearingDeg(position, ykdd);
     const callsign = (raw.flight ?? '').trim() || (raw.r ?? icao24).toUpperCase();
@@ -161,6 +163,14 @@ export function parseAdsbResponse(data: AdsbResponse, seenAt = new Date()): Resc
     const verticalRateFpm = onGround
       ? null
       : (num(raw.baro_rate) ?? num(raw.geom_rate));
+
+    // Prefer the provider's observation age over the poll timestamp so a
+    // merged multi-source picture keeps the freshest position per airframe.
+    const seenPosSec = num(raw.seen_pos);
+    const lastSeenAt =
+      seenPosSec !== null && seenPosSec >= 0 && seenPosSec < 3_600
+        ? new Date(seenAt.getTime() - seenPosSec * 1_000).toISOString()
+        : iso;
 
     out.push({
       icao24,
@@ -186,7 +196,7 @@ export function parseAdsbResponse(data: AdsbResponse, seenAt = new Date()): Resc
       }),
       isStaleLastKnown: false,
       trail: [],
-      lastSeenAt: iso,
+      lastSeenAt,
     });
   }
 
@@ -194,7 +204,7 @@ export function parseAdsbResponse(data: AdsbResponse, seenAt = new Date()): Resc
 }
 
 function buildUrls(): string[] {
-  // airplanes.live / adsb.lol take a radius in nautical miles with a 250 nm cap.
+  // adsb.lol / airplanes.live take a radius in nautical miles with a 250 nm cap.
   const radiusNm = Math.min(250, Math.ceil(config.flight.radiusKm / 1.852));
   return config.flight.apiUrls.map((template) =>
     template
@@ -204,13 +214,57 @@ function buildUrls(): string[] {
   );
 }
 
+function sourceLabel(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Merge duplicate airframes from concurrent providers. The freshest observation
+ * wins for position and motion; identity fields fall back to the other copy.
+ */
+function mergeAircraft(live: RescueAircraft[]): Map<string, RescueAircraft> {
+  const merged = new Map<string, RescueAircraft>();
+
+  for (const aircraft of live) {
+    const existing = merged.get(aircraft.icao24);
+    if (!existing) {
+      merged.set(aircraft.icao24, aircraft);
+      continue;
+    }
+
+    const existingMs = new Date(existing.lastSeenAt).getTime();
+    const aircraftMs = new Date(aircraft.lastSeenAt).getTime();
+    const [newer, older] =
+      aircraftMs >= existingMs ? [aircraft, existing] : [existing, aircraft];
+
+    merged.set(aircraft.icao24, {
+      ...older,
+      ...newer,
+      registration: newer.registration ?? older.registration,
+      aircraftType: newer.aircraftType ?? older.aircraftType,
+      altitudeFt: newer.altitudeFt ?? older.altitudeFt,
+      groundSpeedKt: newer.groundSpeedKt ?? older.groundSpeedKt,
+      verticalRateFpm: newer.verticalRateFpm ?? older.verticalRateFpm,
+      headingDeg: newer.headingDeg ?? older.headingDeg,
+      // Trails are read back from aircraft_tracks after the poll.
+      trail: [],
+    });
+  }
+
+  return merged;
+}
+
 export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
   ensureFeed(ADSB_SOURCE, ADSB_LABEL, STALE_AFTER_MS);
   const pollStartedAt = new Date().toISOString();
-  let lastError = 'No ADS-B endpoint configured';
+  const urls = buildUrls();
 
-  for (const url of buildUrls()) {
-    try {
+  const results = await Promise.allSettled(
+    urls.map(async (url) => {
       const data = await fetchJson<AdsbResponse>(url, {
         timeoutMs: config.flight.timeoutMs,
         headers: { accept: 'application/json' },
@@ -218,31 +272,48 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
       if (data.message && !data.ac && !data.aircraft) {
         throw new Error(`ADS-B provider message: ${data.message}`);
       }
-      const live = parseAdsbResponse(data);
-      syncAircraft(live, pollStartedAt);
-      recordFeedHealth({
-        source: ADSB_SOURCE,
-        label: ADSB_LABEL,
-        ok: true,
-        itemCount: live.length,
-        staleAfterMs: STALE_AFTER_MS,
-      });
-      log?.info(
-        { count: live.length, url: url.replace(/\/[-\d.]+\/[-\d.]+\/\d+$/, '/…') },
-        'ADS-B poll ok'
-      );
-      return;
-    } catch (err) {
-      lastError = errorMessage(err);
-      log?.warn({ err: lastError }, 'ADS-B endpoint failed, trying fallback');
+      return { url, live: parseAdsbResponse(data) };
+    })
+  );
+
+  const all: RescueAircraft[] = [];
+  const contributed: string[] = [];
+  const failures: string[] = [];
+
+  results.forEach((result, index) => {
+    const name = sourceLabel(urls[index] ?? '');
+    if (result.status === 'fulfilled') {
+      all.push(...result.value.live);
+      contributed.push(`${name}:${result.value.live.length}`);
+    } else {
+      failures.push(`${name}: ${errorMessage(result.reason)}`);
     }
+  });
+
+  if (contributed.length === 0) {
+    recordFeedHealth({
+      source: ADSB_SOURCE,
+      label: ADSB_LABEL,
+      ok: false,
+      error: failures[0] ?? 'No ADS-B endpoint configured',
+      staleAfterMs: STALE_AFTER_MS,
+    });
+    log?.warn({ failures }, 'ADS-B poll failed on every source');
+    return;
   }
 
+  const merged = [...mergeAircraft(all).values()];
+  syncAircraft(merged, pollStartedAt);
   recordFeedHealth({
     source: ADSB_SOURCE,
     label: ADSB_LABEL,
-    ok: false,
-    error: lastError,
+    ok: true,
+    itemCount: merged.length,
     staleAfterMs: STALE_AFTER_MS,
   });
+
+  log?.info(
+    { count: merged.length, sources: contributed, failed: failures.length },
+    'ADS-B poll ok'
+  );
 }

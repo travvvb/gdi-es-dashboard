@@ -2,15 +2,20 @@
 
 Self-hosted tactical situational awareness dashboard for **Gudai-Darri / Koodaideri Mine Airport (YKDD)**, East Pilbara, Western Australia.
 
-One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA and Main Roads feeds into SQLite, and a React/MapLibre frontend that streams the tactical picture over SSE. Built to be deployed from GitHub into Dockhand (Docker Compose) and exposed through a Cloudflare Tunnel with Cloudflare Access in front.
+One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA, fire-danger, satellite hotspot and Main Roads feeds into SQLite, and a React/MapLibre frontend that streams the tactical picture over SSE. Built to be deployed from GitHub into Dockhand (Docker Compose) and exposed through a Cloudflare Tunnel with Cloudflare Access in front.
 
 ```
- Anchors      YKDD  -22.5043, 119.0768   RWY 12/30   rings 10 / 50 / 150 km
- Weather      YKDD METAR on-aerodrome; YNWN Newman as regional fallback
+ Anchors      YKDD  -22.5043, 119.0768   RWY 12/30   rings 20 / 80 / 100 km
+ Scope        All ingested and displayed data sits inside the 100 km ring
+ Weather      YKDD METAR on-aerodrome; YBRY and YCHK in-ring stations
+ Fire danger  Emergency WA day-0 rating for Central Pilbara (WA_FW047)
+ Hotspots     MyFireWatch satellite detections, clipped to the 100 km ring
  Clock        AWST (UTC+8), live
  Retention    Lost ADS-B targets stay as LAST KNOWN for 10 minutes
  Track        20 minutes of recent ADS-B positions drawn as an aircraft tail
- Airstrips    All registered strips within the 150 km ring
+ Airstrips    All registered strips within the 100 km ring
+ Roads        Static OSM major-road overlay, highlighted inside 80 km
+ Places       Auski Roadhouse and Youngaleena Bunlima Community
 ```
 
 ---
@@ -33,11 +38,14 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA 
                     │  backend (Fastify, Node 22)          │
                     │  GET /api/state   snapshot           │
                     │  GET /api/health  feed summary       │
+                    │  GET /api/hotspots.png 100 km raster  │
                     │  GET /api/stream  SSE (15 s keepalive)│
                     │                                      │
                     │  workers:                            │
-                    │   flights      15 s  airplanes.live  │
+                    │   flights      15 s  adsb.lol+airplanes│
                     │   emergency   180 s  Emergency WA/BoM│
+                    │   fire danger 1800 s Emergency WA    │
+                    │   hotspots    300 s  MyFireWatch WMS │
                     │   roads       900 s  Main Roads WA   │
                     │   weather     600 s  AWC + VATSIM    │
                     │   schedule    300 s  FlightAware     │
@@ -65,7 +73,7 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA 
 │   │   ├── schema.ts           # shared data contracts (source of truth)
 │   │   ├── config.ts           # env parsing + defaults
 │   │   ├── mock.ts             # deterministic simulated Pilbara picture
-│   │   ├── workers/            # flights, emergencyWa, roadsScraper, weather, schedule
+│   │   ├── workers/            # flights, emergencyWa, fireDanger, hotspots, roads, weather, schedule
 │   │   └── utils/              # geo, metar, classify, http, hash
 │   └── tsconfig.json           # CommonJS output (better-sqlite3 friendly)
 └── frontend/
@@ -90,16 +98,18 @@ Defined once in [`backend/src/schema.ts`](backend/src/schema.ts) and mirrored in
 | `OpsIncident` | Regional alert/notice. `severity: info \| advisory \| watch \| emergency`, optional GeoJSON `geometry`, `source` (`emergency_wa`, `main_roads_wa`, `bom_warning`), `category`, `issuedAt`, `updatedAt`, `url`. |
 | `RescueAircraft` | ADS-B track: identity, `operatorCategory`, `isPriorityRescue`, position, altitude/speed/vertical rate/heading, `distanceToYkddKm`, `bearingToYkddDeg`, `isInboundToYkdd`, `isStaleLastKnown`, `trail` (recent observed positions), `lastSeenAt`. |
 | `WeatherTelemetry` | Parsed METAR: temp, dewpoint, wind, gusts, visibility, QNH, `flightCategory` (`VFR/MVFR/IFR/LIFR/UNKNOWN`), raw METAR. |
+| `FireDangerRating` | Emergency WA day-0 rating for the configured fire weather area: `area` (`WA_FW047`), `areaName`, `rating`, `behaviourIndex`, `issuedAt`, `forecastFor` (AWST date), `source`. |
 | `AirportMovement` | Scheduled YKDD movement: `direction` (`arrival`/`departure`), ident, aircraft type, counterpart aerodrome, `scheduledAt` (arrival or departure time at YKDD), `status` (`scheduled/enroute/departed/arrived/cancelled`), source URL. |
 | `FeedHealth` | Per-source `ok \| stale \| error`, last success/attempt, last error, item count. |
-| `DashboardState` | `generatedAt`, `mockMode`, `incidents`, `aircraft`, `movements`, `movementWindowHours`, `weather`, `health`. |
+| `DashboardState` | `generatedAt`, `mockMode`, `incidents`, `aircraft`, `movements`, `movementWindowHours`, `weather`, `fireDanger`, `health`. |
 
 ### API
 
 | Endpoint | Behaviour |
 | --- | --- |
 | `GET /api/state` | Full `DashboardState` snapshot, `cache-control: no-store`. |
-| `GET /api/health` | Always `200`. Body includes `status` (`ok`/`degraded`), `service`, `uptimeSec`, `mockMode`, `generatedAt`, and the six-feed `feeds` array. Used by the container healthcheck. |
+| `GET /api/health` | Always `200`. Body includes `status` (`ok`/`degraded`), `service`, `uptimeSec`, `mockMode`, `generatedAt`, and the per-feed `feeds` array. Used by the container healthcheck. |
+| `GET /api/hotspots.png` | Transparent PNG of MyFireWatch hotspots rendered for the 100 km scope bbox. Headers: `x-scope-bbox` (WGS84 west,south,east,north) and `x-hotspots-fetched-at`. `503` while the first render is pending, `404` in mock mode. |
 | `GET /api/stream` | `text/event-stream`. Sends `retry: 3000`, an initial `event: state` frame, then `event: update` on every persisted change (debounced 250 ms). `: keep-alive` every 15 s. |
 
 ```bash
@@ -117,7 +127,7 @@ curl -N http://<host-ip>:8085/api/stream
 | `dfes_air` | `BOMBER`, `BIRDD`, `FIRE`, `SCAN` |
 | priority | any of the above, or squawk `7700` (emergency) / `7600` (radio failure) |
 
-**Inbound rule:** within 150 km, heading within ±35° of the bearing to YKDD, and either below 18,000 ft or descending faster than 300 fpm.
+**Inbound rule:** within 100 km, heading within ±35° of the bearing to YKDD, and either below 18,000 ft or descending faster than 300 fpm.
 
 ---
 
@@ -144,7 +154,7 @@ cd backend  && npx tsc -p tsconfig.json --noEmit && npm run build
 cd frontend && npx tsc -p tsconfig.json --noEmit && npm run build
 ```
 
-`MOCK_MODE=true` does **not** start the live ingest workers. It seeds four regional incidents, six METAR observations (YKDD plus the Pilbara network), four aircraft (an inbound RFDS PC-12, a rescue AW139, a departing FIFO Fokker 100, and one permanently stale `LAST KNOWN` target) and ticks every 5 seconds so SSE updates and movement are visible immediately.
+`MOCK_MODE=true` does **not** start the live ingest workers. It seeds four regional incidents, three in-ring METAR observations (YKDD, YBRY, YCHK), a simulated `High` Central Pilbara fire danger rating, four aircraft (an inbound RFDS PC-12, a rescue AW139, a departing FIFO Fokker 100, and one permanently stale `LAST KNOWN` target) and ticks every 5 seconds so SSE updates and movement are visible immediately.
 
 ---
 
@@ -173,11 +183,15 @@ All values are optional; compose supplies the defaults shown.
 | --- | --- | --- |
 | `MOCK_MODE` | `false` | `true` = simulated data, live workers disabled. |
 | `LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error`. |
-| `FLIGHT_RADIUS_KM` | `150` | Operational scope; map rings are 10/50/150. |
+| `FLIGHT_RADIUS_KM` | `100` | Outer operational scope; map rings are 20/80/100. |
 | `FLIGHT_RETENTION_MIN` | `10` | LAST KNOWN retention after transponder loss. |
 | `FLIGHT_TRAIL_MIN` | `20` | Observed track kept for the aircraft tail. |
 | `FLIGHT_POLL_SEC` | `15` | ADS-B cadence. |
 | `EMERGENCY_POLL_SEC` | `180` | Emergency WA / BoM warnings. |
+| `FIRE_DANGER_POLL_SEC` | `1800` | Emergency WA fire-danger ratings. |
+| `FIRE_DANGER_AREA` / `..._AREA_NAME` | `WA_FW047` / `Central Pilbara` | YKDD fire weather area. |
+| `HOTSPOTS_POLL_SEC` | `300` | MyFireWatch WMS raster refresh. |
+| `MYFIREWATCH_LAYER` | `layer7_fhs_last_0_72.shp` | Hotspot age layer (0-72 h). |
 | `ROADS_POLL_SEC` | `900` | Main Roads WA (SHA-256 change detection). |
 | `WEATHER_POLL_SEC` | `600` | METAR cadence. |
 | `SCHEDULE_ENABLED` | `true` | Enables the FlightAware YKDD movements worker. |
@@ -185,14 +199,14 @@ All values are optional; compose supplies the defaults shown.
 | `SCHEDULE_WINDOW_HOURS` | `12` | How far ahead the movements panel looks. |
 | `SCHEDULE_AIRPORT_ICAO` | `YKDD` | Aerodrome board to scrape. |
 | `INCIDENT_EXPIRE_HOURS` | `24` | Alerts unseen for this long are pruned. |
-| `WEATHER_STATIONS` | `YKDD,YBRY,YCHK,YNWN,YPPD,YTEF` | METAR station list. AWC is primary; VATSIM supplies YKDD, YBRY and YCHK. |
-| `FLIGHT_API_URL` / `..._FALLBACK_URL` | airplanes.live / adsb.lol | `{lat}`, `{lon}`, `{radiusNm}` substituted. |
+| `WEATHER_STATIONS` | `YKDD,YBRY,YCHK` | In-ring METAR station list. AWC is primary; VATSIM supplies YKDD, YBRY and YCHK. |
+| `FLIGHT_API_URL` / `..._FALLBACK_URL` | adsb.lol / airplanes.live | Keyless mirrors, polled concurrently and merged by ICAO address. `{lat}`, `{lon}`, `{radiusNm}` substituted. |
 | `EMERGENCY_WA_INCIDENTS_URL` / `..._WARNINGS_URL` | Emergency WA JSON API | Authoritative incidents and warnings feeds. |
 | `BOM_WA_WARNINGS_FEED_URL` | BoM WA XML | Parsed for CAP warnings. |
 | `MAIN_ROADS_URL` | ArcGIS feature service | Main Roads WA WebEOC road incidents (public GeoService). |
 | `ALLOWED_ORIGINS` | *(blank)* | Only for split-origin dev; leave blank behind nginx. |
 
-> **ADS-B radius note.** The upstream APIs take a radius in nautical miles. The backend requests `ceil(150 / 1.852) = 81 NM` and then filters tracks client-side to the 150 km scope. Requesting 150 NM would pull ~278 km of traffic for no benefit.
+> **ADS-B radius note.** The upstream APIs take a radius in nautical miles. The backend requests `ceil(100 / 1.852) = 54 NM` and then filters tracks to the 100 km scope. Higher radii would pull traffic that must never be displayed.
 
 ---
 
@@ -228,7 +242,7 @@ Dockhand builds a Compose stack from a Git repository. The exact labels vary sli
    MOCK_MODE=true
    LOG_LEVEL=info
    ```
-   Deploy, then open `http://<host-ip>:8085` from a machine on the LAN. The HUD should show `MOCK DATA` and six green feed pills.
+   Deploy, then open `http://<host-ip>:8085` from a machine on the LAN. The HUD should show `MOCK DATA` and seven green feed pills.
 
 5. **Switch to live feeds** by setting `MOCK_MODE=false` and redeploying. Watch the backend logs for `Gudai-Darri Ops API listening` and per-worker lines; the footer shows each source's age and status.
 
@@ -327,14 +341,15 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 
 ## 7. Frontend behaviour that matters operationally
 
-- **Map**: MapLibre GL, Esri Dark Gray Canvas basemap (keyless) with an Esri satellite toggle, YKDD airfield cross, runway 12/30, dashed labelled 10/50/150 km rings, severity-coloured warning polygons, and every registered airstrip inside the 150 km ring (OurAirports, closed strips removed).
+- **Map**: MapLibre GL, Esri Dark Gray Canvas basemap (keyless) with an Esri satellite toggle, YKDD airfield cross, runway 12/30, dashed labelled 20/80/100 km rings, major-road overlay highlighted inside 80 km, severity-coloured warning polygons, MyFireWatch hotspots clipped to the 100 km ring, static Auski Roadhouse / Youngaleena Bunlima waypoints, and every registered airstrip inside the 100 km ring (OurAirports, closed strips removed).
 - **Aircraft**: rotated SVG markers, a 2-minute heading vector derived from ground speed, a 20-minute observed trail drawn behind each track, pulsing rings for rescue traffic, amber dashed styling and a `LAST KNOWN` badge for stale tracks. Selecting a row or marker opens the inspector and flies the map; incoming SSE updates never steal the camera.
-- **Weather**: the HUD shows YKDD's own METAR (temperature, wind, QNH, flight category) and falls back to YNWN Newman if the on-aerodrome report is missing; every station in the network is also plotted on the map.
+- **Weather and fire danger**: the HUD shows YKDD's own METAR (temperature, wind, QNH, flight category) and the Emergency WA day-0 fire danger rating for Central Pilbara; in-ring stations are also plotted on the map.
+- **Hotspots**: the backend renders the MyFireWatch WMS layer for the 100 km bbox and serves a transparent PNG. The frontend clips it to the true ring on canvas before display, so corner detections outside the scope never appear.
 - **Selection safety**: selections resolve by id against the latest state, so a target disappearing after retention shows "TRACK NO LONGER AVAILABLE" instead of stale details.
 - **Movements**: the left panel lists inbound and outbound YKDD movements for the next 12 h (arrival/departure flag, AWST time, countdown, status, and the counterpart aerodrome) from the public FlightAware board. Rows link to the flight's history page. An empty list renders "NO SCHEDULED MOVEMENTS · NEXT 12H" because YKDD is a low-traffic FIFO strip.
 - **Health footer**: stream state, `MOCK DATA` when active, a pill per feed with age and status, a `DEGRADED` chip when the stream errors, and a `BUILD` stamp so the deployed bundle can be matched to a commit.
 - **Resilience**: `useOpsStream` bootstraps from `/api/state`, then follows `/api/stream`; while the stream is down it polls the snapshot every 15 s.
-- **Escape** closes the inspector. Layer toggles cover satellite, rings, warnings, airstrips, and all-vs-rescue/inbound traffic.
+- **Escape** closes the inspector. Layer toggles cover satellite, rings, roads, hotspots, places, warnings, airstrips, and all-vs-rescue/inbound traffic.
 
 ---
 
@@ -345,13 +360,15 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 | `backend`: `npx tsc -p tsconfig.json --noEmit` | clean |
 | `backend`: `npm run build` | emits `dist/` (CommonJS) |
 | `backend`: `MOCK_MODE=true node dist/index.js` | listening on `:3101` |
-| `GET /api/health` | `200`, six feeds `ok`, `mockMode: true` |
-| `GET /api/state` | 4 incidents, 4 aircraft, 2 movements (`movementWindowHours: 12`), 6 METAR, 6 health entries |
+| `GET /api/health` | `200`, seven feeds `ok`, `mockMode: true` |
+| `GET /api/state` | 3 in-scope incidents, 4 aircraft, 2 movements (`movementWindowHours: 12`), 3 METAR (`YKDD`,`YBRY`,`YCHK`), Central Pilbara fire danger, 7 health entries |
 | `GET /api/stream` | `200 text/event-stream`, `retry: 3000`, `event: state` frame |
-| Live METAR | AWC batch plus VATSIM fallback confirmed for YKDD, YBRY, YCHK, YNWN, YPPD, YTEF |
-| Live Emergency WA | Public JSON API returned 125 incidents / 24 warnings; in-range items retained after polygon containment fix |
-| Airstrip dataset | OurAirports 150 km query returns 28 open strips, YBRY 21 km nearest |
-| Live schedule worker (no mock) | FlightAware board parsed 7 rows, 2 inside the 12 h window: `VOZ9355` arrival 14:05 AWST `ENROUTE`, `VOZ9368` departure 15:10 AWST `SCHEDULED` |
+| Live METAR | AWC batch plus VATSIM fallback confirmed for the three in-ring stations `YKDD`, `YBRY`, `YCHK` |
+| Live Emergency WA | Public JSON API polled with strict 100 km scope; all out-of-ring geometry (e.g. `120.25,-20.86`, ~310 km) dropped |
+| Live fire danger | `WA_FW047` Central Pilbara day-0 rating parsed (`Moderate`, behaviour index `19`, forecast `2026-12-12`) |
+| Live MyFireWatch | WMS `GetMap` rendered for the 100 km bbox, served as `image/png` (6.8 KB), `x-scope-bbox` present |
+| Airstrip dataset | 28 registered strips filtered to 17 inside the 100 km ring; YBRY nearest |
+| Live ADS-B | `adsb.lol` returned HTTP 200 and merged cleanly with the airplanes.live failover |
 | `frontend`: `npx tsc -p tsconfig.json --noEmit` | clean |
 | `frontend`: `npm run build` | Vite production bundle |
 | Browser run (Vite preview + mock API) | 4 aircraft with trails, 2 movement rows (ARR/DEP, countdown, status), 4 incident rows, 6 green feed pills, airstrip markers, `BUILD` stamp, no console errors |
@@ -364,9 +381,11 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 
 - **Not for life-safety use.** This is a situational-awareness aid. It is not an air traffic service, not a substitute for CTAF/company radio, and must not be used to make operational go/no-go decisions on its own.
 - **ADS-B coverage is terrestrial.** Low-altitude targets in the Pilbara drop out of receiver range. A disappearing track is *not* evidence of an accident — hence the LAST KNOWN retention and the coverage note in the inspector.
-- **Feed integrations are best-effort.** Emergency WA API field changes or Main Roads GeoService changes can break parsing; unconfigured sources report `ok` with 0 items rather than a false error. Emergency WA incidents/warnings come from its public JSON API, road incidents from the Main Roads WebEOC feature service, BoM warnings from the public WA XML feed, and aviation weather is METAR from `aviationweather.gov` with a VATSIM mirror for stations AWC omits.
+- **Feed integrations are best-effort.** Emergency WA API field changes, MyFireWatch WMS changes or Main Roads GeoService changes can break parsing; unconfigured sources report `ok` with 0 items rather than a false error. Emergency WA incidents/warnings and fire-danger ratings come from its public JSON API, road incidents from the Main Roads WebEOC feature service, BoM warnings from the public WA XML feed, bushfire hotspots from the MyFireWatch MapProxy WMS, and aviation weather is METAR from `aviationweather.gov` with a VATSIM mirror for stations AWC omits.
 - **Movements are an indicative timetable, not an AODB.** There is no public API for YKDD, so the worker scrapes the keyless FlightAware airport board (`airportBoard` arrivals/departures/enroute/scheduled tables). It exposes only the handful of rows FlightAware publishes, can lag or flip status late, and is subject to FlightAware's terms of use. Treat times as a planning aid and confirm with company radio/ops; a blocked scrape surfaces as a `STALE`/`ERROR` pill, not fake data.
-- **METAR stations are fixed.** `WeatherTelemetry` has no coordinates, so the map places the known stations (`YKDD`, `YBRY`, `YCHK`, `YNWN`, `YPPD`, `YTEF`, `YBRM`, `YPKG`) from a static table.
+- **METAR stations are fixed.** `WeatherTelemetry` has no coordinates, so the map places the known in-ring stations (`YKDD`, `YBRY`, `YCHK`) from a static table.
+- **Hotspots are satellite detections, not confirmed fires.** MyFireWatch pixels can include industry flares, prescribed burns and false positives, and the public service exposes only a WMS raster. Treat the layer as a cue to check official warnings, not as an incident feed.
+- **Fire danger is a forecast-area rating.** Emergency WA publishes one day-0 rating for the whole Central Pilbara area (`WA_FW047`); it is not site-specific and can change when the forecast is reissued.
 - **Single writer.** One backend process owns SQLite (WAL). Do not scale the backend to multiple replicas against the same volume.
 - **No application-level auth.** Access control is delegated to Cloudflare Access (or your reverse proxy). Port 8085 is published on the host's interfaces for LAN use, so keep the host on a trusted network and firewall the port; never forward it to the internet.
 - **Time base.** All stored timestamps are UTC ISO-8601; the UI renders AWST only.
@@ -375,4 +394,4 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 
 ## 10. License
 
-MIT. Feed data remains subject to the terms of the originating providers (Airplanes.live, adsb.lol, BoM, Emergency WA, Main Roads WA, Aviation Weather Center, VATSIM, OurAirports, FlightAware).
+MIT. Feed data remains subject to the terms of the originating providers (adsb.lol, Airplanes.live, BoM, Emergency WA, Main Roads WA, MyFireWatch / Landgate, Aviation Weather Center, VATSIM, OurAirports, FlightAware).

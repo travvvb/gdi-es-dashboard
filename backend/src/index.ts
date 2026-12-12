@@ -21,7 +21,9 @@ import {
 } from './db';
 import { startMockMode } from './mock';
 import { pollEmergencyFeeds } from './workers/emergencyWa';
+import { pollFireDanger } from './workers/fireDanger';
 import { pollFlights } from './workers/flights';
+import { ensureHotspotOverlay, pollHotspots } from './workers/hotspots';
 import { pollRoads } from './workers/roadsScraper';
 import { pollSchedule } from './workers/schedule';
 import { pollWeather } from './workers/weather';
@@ -186,6 +188,27 @@ async function main(): Promise<void> {
     });
   });
 
+  app.get('/api/hotspots.png', async (_req, reply) => {
+    if (config.mockMode) {
+      return reply.code(404).send({
+        error: 'mock_mode',
+        message: 'Live MyFireWatch hotspots are disabled in MOCK_MODE',
+      });
+    }
+    const overlay = await ensureHotspotOverlay(app.log);
+    if (!overlay) {
+      return reply.code(503).send({
+        error: 'hotspots_unavailable',
+        message: 'MyFireWatch hotspot overlay is not available yet',
+      });
+    }
+    reply.header('cache-control', 'no-store');
+    reply.header('x-scope-bbox', overlay.bbox.map((v) => v.toFixed(6)).join(','));
+    reply.header('x-hotspots-fetched-at', overlay.fetchedAt);
+    reply.type('image/png');
+    return reply.send(overlay.png);
+  });
+
   app.setNotFoundHandler((req, reply) => {
     reply.code(404).send({
       error: 'not_found',
@@ -209,7 +232,13 @@ async function main(): Promise<void> {
     pollers.push(
       startPoller('emergency', config.emergency.pollSec, pollEmergencyFeeds, 2_500, app.log)
     );
+    pollers.push(
+      startPoller('fire-danger', config.fireDanger.pollSec, pollFireDanger, 3_200, app.log)
+    );
     pollers.push(startPoller('roads', config.roads.pollSec, pollRoads, 4_000, app.log));
+    pollers.push(
+      startPoller('hotspots', config.hotspots.pollSec, pollHotspots, 5_000, app.log)
+    );
     if (config.schedule.enabled) {
       pollers.push(
         startPoller('schedule', config.schedule.pollSec, pollSchedule, 6_000, app.log)

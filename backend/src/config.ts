@@ -61,31 +61,30 @@ export const config = {
     lon: 119.803,
   },
 
-  weatherStations: envList('WEATHER_STATIONS', [
-    'YKDD',
-    'YBRY',
-    'YCHK',
-    'YNWN',
-    'YPPD',
-    'YTEF',
-  ]),
+  /** Only stations inside the 100 km ring are requested or displayed. */
+  weatherStations: envList('WEATHER_STATIONS', ['YKDD', 'YBRY', 'YCHK']),
 
   flight: {
     pollSec: envNumber('FLIGHT_POLL_SEC', 15),
     retentionMin: envNumber('FLIGHT_RETENTION_MIN', 10),
     /** How much recent track history is kept for the aircraft tail, minutes. */
     trailMin: envNumber('FLIGHT_TRAIL_MIN', 20),
-    /** Operational scope radius around YKDD, kilometres. */
-    radiusKm: envNumber('FLIGHT_RADIUS_KM', 150),
+    /** Operational scope radius around YKDD, kilometres (outer range ring). */
+    radiusKm: envNumber('FLIGHT_RADIUS_KM', 100),
     timeoutMs: envNumber('FLIGHT_API_TIMEOUT_MS', 12000),
+    /**
+     * Keyless ADS-B mirrors, polled concurrently and merged by ICAO address.
+     * adsb.lol is the reliable primary; airplanes.live is retained as a
+     * failover for deployments where it is reachable without an API key.
+     */
     apiUrls: [
       envString(
         'FLIGHT_API_URL',
-        'https://api.airplanes.live/v2/point/{lat}/{lon}/{radiusNm}'
+        'https://api.adsb.lol/v2/point/{lat}/{lon}/{radiusNm}'
       ),
       envString(
         'FLIGHT_API_FALLBACK_URL',
-        'https://api.adsb.lol/v2/point/{lat}/{lon}/{radiusNm}'
+        'https://api.airplanes.live/v2/point/{lat}/{lon}/{radiusNm}'
       ),
     ].filter(Boolean),
   },
@@ -107,8 +106,8 @@ export const config = {
       'https://www.bom.gov.au/fwo/IDZ00060.warnings_wa.xml'
     ),
     timeoutMs: envNumber('EMERGENCY_FEED_TIMEOUT_MS', 15000),
-    /** Only incidents within this radius of YKDD (or matching Pilbara text). */
-    maxDistanceKm: envNumber('EMERGENCY_MAX_DISTANCE_KM', 300),
+    /** Strict radius: anything outside the outer 100 km ring is dropped. */
+    maxDistanceKm: envNumber('EMERGENCY_MAX_DISTANCE_KM', 100),
   },
 
   roads: {
@@ -119,6 +118,40 @@ export const config = {
       'https://services2.arcgis.com/cHGEnmsJ165IBJRM/arcgis/rest/services/WebEoc_RoadIncidents/FeatureServer/1/query'
     ),
     timeoutMs: envNumber('ROADS_FETCH_TIMEOUT_MS', 20000),
+  },
+
+  /**
+   * Current fire danger rating. Emergency WA publishes the official WA fire
+   * weather area ratings (day 0 = today) through the same public API as the
+   * incident feed. YKDD falls in the Central Pilbara forecast area.
+   */
+  fireDanger: {
+    pollSec: envNumber('FIRE_DANGER_POLL_SEC', 1800),
+    url: envString(
+      'FIRE_DANGER_URL',
+      'https://api.emergency.wa.gov.au/v1/fire-danger-ratings'
+    ),
+    area: envString('FIRE_DANGER_AREA', 'WA_FW047'),
+    areaName: envString('FIRE_DANGER_AREA_NAME', 'Central Pilbara'),
+    timeoutMs: envNumber('FIRE_DANGER_TIMEOUT_MS', 20000),
+  },
+
+  /**
+   * Satellite bushfire hotspots from MyFireWatch (Landgate). The public map
+   * exposes a WMS layer rather than a queryable vector service, so the backend
+   * renders the 100 km scope bounding box to a transparent PNG and serves it
+   * through the API. The frontend clips it to the outer range ring.
+   */
+  hotspots: {
+    pollSec: envNumber('HOTSPOTS_POLL_SEC', 300),
+    wmsUrl: envString(
+      'MYFIREWATCH_WMS_URL',
+      'https://srss-ows-2.landgate.wa.gov.au/mapproxy/myfirewatch/service'
+    ),
+    /** Default MyFireWatch layer: all detected hotspots in the last 72 hours. */
+    layer: envString('MYFIREWATCH_LAYER', 'layer7_fhs_last_0_72.shp'),
+    timeoutMs: envNumber('HOTSPOTS_TIMEOUT_MS', 20000),
+    imagePx: envNumber('HOTSPOTS_IMAGE_PX', 1024),
   },
 
   weather: {

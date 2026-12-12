@@ -110,6 +110,18 @@ export interface AirportMovement {
 
 export type FeedStatus = 'ok' | 'stale' | 'error';
 
+/** Today's official fire danger rating for the YKDD fire weather area. */
+export interface FireDangerRating {
+  area: string;
+  areaName: string;
+  rating: string;
+  behaviourIndex: number | null;
+  issuedAt: string;
+  /** AWST calendar date the day-0 rating applies to (YYYY-MM-DD). */
+  forecastFor: string;
+  source: string;
+}
+
 export interface FeedHealth {
   source: string;
   label: string;
@@ -128,13 +140,14 @@ export interface DashboardState {
   movements: AirportMovement[];
   movementWindowHours: number;
   weather: WeatherTelemetry[];
+  fireDanger: FireDangerRating | null;
   health: FeedHealth[];
 }
 
 /* ----------------------------- UI-only types ----------------------------- */
 
 export interface EntityRef {
-  kind: 'aircraft' | 'incident' | 'station' | 'airstrip';
+  kind: 'aircraft' | 'incident' | 'station' | 'airstrip' | 'place';
   id: string;
 }
 
@@ -151,6 +164,9 @@ export interface LayerState {
   satellite: boolean;
   rings: boolean;
   warnings: boolean;
+  roads: boolean;
+  hotspots: boolean;
+  places: boolean;
   airstrips: boolean;
   traffic: TrafficFilter;
 }

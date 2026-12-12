@@ -2,8 +2,8 @@
  * Emergency WA (CAP/RSS) + BoM WA warnings worker.
  *
  * Parses CAP <polygon>/<circle> into GeoJSON, maps CAP severity/urgency to the
- * dashboard's four-level model, and keeps anything within 300 km of YKDD or
- * explicitly mentioning the East Pilbara.
+ * dashboard's four-level model, and keeps only records inside the 100 km
+ * operating ring around YKDD.
  */
 import { XMLParser } from 'fast-xml-parser';
 import type { FastifyBaseLogger } from 'fastify';
@@ -17,7 +17,7 @@ import {
   capPolygonToGeoJson,
   distanceToGeometryKm,
   geocodePilbara,
-  mentionsPilbara,
+  haversineKm,
 } from '../utils/geo';
 import {
   inferCategory,
@@ -231,9 +231,7 @@ function normaliseFeedItem(
     geometry = { type: 'Point', coordinates: [geocoded.lon, geocoded.lat] };
   }
 
-  const distance = geometry ? distanceToGeometryKm(geometry, config.ykdd) : null;
-  const withinScope = distance !== null && distance <= config.emergency.maxDistanceKm;
-  if (!withinScope && !mentionsPilbara(text)) return null;
+  if (!inEmergencyScope(geometry, text)) return null;
 
   const severity: Severity = item.severityText
     ? severityFromCap(item.severityText, item.urgency, text)
@@ -328,11 +326,20 @@ function pickGeometry(value: unknown): Geometry | null {
   return fallback;
 }
 
+/**
+ * Strict ring scope. A record is kept only when its geometry is within the
+ * outer ring; records without geometry are kept only if the place name can be
+ * geocoded inside the ring. Anything farther away is dropped, even when the
+ * text mentions the Pilbara.
+ */
 function inEmergencyScope(geometry: Geometry | null, text: string): boolean {
-  if (!geometry) return mentionsPilbara(text);
-  const distance = distanceToGeometryKm(geometry, config.ykdd);
-  if (distance !== null && distance <= config.emergency.maxDistanceKm) return true;
-  return mentionsPilbara(text);
+  if (geometry) {
+    const distance = distanceToGeometryKm(geometry, config.ykdd);
+    return distance !== null && distance <= config.emergency.maxDistanceKm;
+  }
+  const geocoded = geocodePilbara(text);
+  if (!geocoded) return false;
+  return haversineKm(config.ykdd, geocoded) <= config.emergency.maxDistanceKm;
 }
 
 function labelFrom(raw: UnknownRecord, fallback: string): string {

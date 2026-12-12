@@ -1,6 +1,7 @@
 import { useNow } from '../hooks/useNow';
 import {
   categoryColor,
+  fireDangerColor,
   fmtClock,
   fmtDateShort,
   fmtDeg,
@@ -34,10 +35,12 @@ function Counter({
 export function TopHud({ state, connected }: TopHudProps) {
   const now = useNow(1000);
   const date = new Date(now);
-  const ykdd = state?.weather.find((station) => station.stationId === 'YKDD') ?? null;
-  const ynwn = state?.weather.find((station) => station.stationId === 'YNWN') ?? null;
-  // Prefer the on-aerodrome METAR; Newman is the fallback reference.
-  const wx = ykdd ?? ynwn;
+  // Prefer the on-aerodrome METAR; otherwise use the first in-scope station.
+  // Stations outside the 100 km ring are never requested or displayed.
+  const wx =
+    state?.weather.find((station) => station.stationId === 'YKDD') ??
+    state?.weather[0] ??
+    null;
 
   const emergency = state?.incidents.filter((i) => i.severity === 'emergency').length ?? 0;
   const watch = state?.incidents.filter((i) => i.severity === 'watch').length ?? 0;
@@ -46,6 +49,9 @@ export function TopHud({ state, connected }: TopHudProps) {
 
   const windRotation =
     wx?.windDirDeg === null || wx?.windDirDeg === undefined ? 0 : wx.windDirDeg + 180;
+
+  const fireDanger = state?.fireDanger ?? null;
+  const fireColor = fireDangerColor(fireDanger?.rating);
 
   return (
     <header className="hud">
@@ -63,7 +69,7 @@ export function TopHud({ state, connected }: TopHudProps) {
             />
           </h1>
           <div className="brand-sub">
-            EAST PILBARA · WESTERN AUSTRALIA · 150 KM TACTICAL SCOPE
+            EAST PILBARA · WESTERN AUSTRALIA · 100 KM TACTICAL SCOPE
           </div>
         </div>
       </div>
@@ -95,7 +101,7 @@ export function TopHud({ state, connected }: TopHudProps) {
                 {wx.tempC === null ? '—' : `${Math.round(wx.tempC)}°`}
               </span>
               <span className="wx-station">
-                {wx.stationId} {wx.stationId === 'YKDD' ? 'GUDAI-DARRI' : 'NEWMAN'}
+                {wx.stationId} {wx.stationId === 'YKDD' ? 'GUDAI-DARRI' : wx.stationName.toUpperCase()}
               </span>
             </div>
             <div className="wx-meta">
@@ -111,6 +117,18 @@ export function TopHud({ state, connected }: TopHudProps) {
         ) : (
           <div className="wx-pill is-empty">YKDD // NO METAR</div>
         )}
+      </div>
+
+      <div className="hud-fire" title={fireDanger ? `Issued ${fireDanger.issuedAt} · ${fireDanger.source}` : 'No fire danger rating available'}>
+        <span className="fire-kicker">FIRE DANGER</span>
+        <span className="fire-rating" style={{ color: fireColor }}>
+          {fireDanger ? fireDanger.rating.toUpperCase() : 'NO RATING'}
+        </span>
+        <span className="fire-area">
+          {fireDanger
+            ? `${fireDanger.areaName.toUpperCase()} · BI ${fireDanger.behaviourIndex ?? '—'}`
+            : 'CENTRAL PILBARA'}
+        </span>
       </div>
 
       <div className="hud-counters">

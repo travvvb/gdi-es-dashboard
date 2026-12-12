@@ -131,6 +131,21 @@ export interface AirportMovement {
 
 export type FeedStatus = 'ok' | 'stale' | 'error';
 
+/** Today's official fire danger rating for the YKDD fire weather area. */
+export interface FireDangerRating {
+  /** Emergency WA fire weather area code, e.g. WA_FW047. */
+  area: string;
+  areaName: string;
+  /** Catastrophic | Extreme | Severe | High | Moderate | Low | No Rating. */
+  rating: string;
+  behaviourIndex: number | null;
+  /** When Emergency WA issued the rating set, ISO-8601 UTC. */
+  issuedAt: string;
+  /** AWST calendar date the day-0 rating applies to (YYYY-MM-DD). */
+  forecastFor: string;
+  source: string;
+}
+
 export interface FeedHealth {
   source: string;
   label: string;
@@ -150,5 +165,6 @@ export interface DashboardState {
   /** Look-ahead used to populate `movements`, in hours. */
   movementWindowHours: number;
   weather: WeatherTelemetry[];
+  fireDanger: FireDangerRating | null;
   health: FeedHealth[];
 }

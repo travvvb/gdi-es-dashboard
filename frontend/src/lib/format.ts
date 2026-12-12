@@ -145,6 +145,26 @@ export const OPERATOR_LABEL: Record<OperatorCategory, string> = {
   unknown: 'UNKNOWN',
 };
 
+/** Official WA fire danger rating colours. */
+export function fireDangerColor(rating: string | null | undefined): string {
+  switch ((rating ?? '').trim().toLowerCase()) {
+    case 'catastrophic':
+      return '#DC2626';
+    case 'extreme':
+      return '#EF4444';
+    case 'severe':
+      return '#F97316';
+    case 'high':
+      return '#F59E0B';
+    case 'moderate':
+      return '#EAB308';
+    case 'low':
+      return '#10B981';
+    default:
+      return '#64748B';
+  }
+}
+
 export const CATEGORY_COLOR: Record<IncidentCategory, string> = {
   fire: '#F97316',
   cyclone_storm: '#A78BFA',

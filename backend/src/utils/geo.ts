@@ -1,5 +1,5 @@
 /**
- * Geospatial helpers for the 150 km YKDD operating area.
+ * Geospatial helpers for the 100 km YKDD operating area.
  * No external GIS dependencies: haversine + spherical destination maths.
  */
 import type { Geometry, Position } from 'geojson';
@@ -103,6 +103,30 @@ export function isInCorridor(
   return haversineKm(center, point) <= radiusKm;
 }
 
+export interface GeoBbox {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+}
+
+/** Axis-aligned lon/lat bounds of a great-circle ring. */
+export function circleBbox(center: LatLon, radiusKm: number, steps = 720): GeoBbox {
+  let west = Number.POSITIVE_INFINITY;
+  let south = Number.POSITIVE_INFINITY;
+  let east = Number.NEGATIVE_INFINITY;
+  let north = Number.NEGATIVE_INFINITY;
+  const safeSteps = Math.max(32, steps);
+  for (let i = 0; i < safeSteps; i += 1) {
+    const p = destinationPoint(center, (i / safeSteps) * 360, radiusKm);
+    if (p.lon < west) west = p.lon;
+    if (p.lon > east) east = p.lon;
+    if (p.lat < south) south = p.lat;
+    if (p.lat > north) north = p.lat;
+  }
+  return { west, south, east, north };
+}
+
 /* ------------------------------------------------------------------ */
 /* Pilbara keyword geocoder (fallback when a feed supplies no geometry) */
 /* ------------------------------------------------------------------ */
@@ -172,8 +196,14 @@ export const PILBARA_PLACES: PilbaraPlace[] = [
   {
     keys: ['auski'],
     label: 'Auski Roadhouse',
-    lat: -22.28,
-    lon: 118.9,
+    lat: -22.3768,
+    lon: 118.6904,
+  },
+  {
+    keys: ['youngaleena', 'bunlima'],
+    label: 'Youngaleena Bunlima Community',
+    lat: -22.2985,
+    lon: 118.5268,
   },
   {
     keys: ['tom price'],

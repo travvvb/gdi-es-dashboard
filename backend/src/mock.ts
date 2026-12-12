@@ -9,6 +9,7 @@ import {
   ensureFeed,
   recordFeedHealth,
   syncAircraft,
+  upsertFireDanger,
   upsertIncidents,
   upsertMovements,
   upsertWeather,
@@ -16,6 +17,7 @@ import {
 import type { IncidentRecord } from './db';
 import type {
   AirportMovement,
+  FireDangerRating,
   OperatorCategory,
   RescueAircraft,
   WeatherTelemetry,
@@ -35,8 +37,9 @@ const TICK_MS = 5000;
 const INBOUND_ANGLE_TOLERANCE_DEG = 35;
 
 const FEEDS = [
-  { source: 'adsb', label: 'ADS-B · airplanes.live', staleAfterMs: 120_000 },
+  { source: 'adsb', label: 'ADS-B · adsb.lol / airplanes.live', staleAfterMs: 120_000 },
   { source: 'emergency_wa', label: 'Emergency WA', staleAfterMs: 600_000 },
+  { source: 'emergency_wa_fire_danger', label: 'Fire danger · Central Pilbara', staleAfterMs: 3_600_000 },
   { source: 'bom_warning', label: 'BoM WA warnings', staleAfterMs: 600_000 },
   { source: 'main_roads_wa', label: 'Main Roads WA', staleAfterMs: 1_800_000 },
   { source: 'bom_weather', label: 'METAR · YKDD / Pilbara', staleAfterMs: 900_000 },
@@ -318,25 +321,25 @@ function buildMockWeather(): WeatherTelemetry[] {
       'Christmas Creek Airport',
       'YCHK'
     ),
-    metarToTelemetry(
-      'YNWN 110830Z 12012KT 9999 SCT045 38/12 Q1006',
-      'Newman Airport',
-      'YNWN'
-    ),
-    metarToTelemetry(
-      'YPPD 110830Z 06008KT 9999 FEW030 34/24 Q1008',
-      'Port Hedland International',
-      'YPPD'
-    ),
-    metarToTelemetry(
-      'YTEF 110830Z 14010KT CAVOK 40/09 Q1004',
-      'Telfer Airport',
-      'YTEF'
-    ),
   ].map((w) => ({
     ...w,
     observedAt: new Date(Date.now() - 18 * 60_000).toISOString(),
   }));
+}
+
+/* -------------------------------- Fire danger -------------------------------- */
+
+function buildMockFireDanger(): FireDangerRating {
+  const issued = new Date(Date.now() - 12 * 3_600_000).toISOString();
+  return {
+    area: 'WA_FW047',
+    areaName: 'Central Pilbara',
+    rating: 'High',
+    behaviourIndex: 27,
+    issuedAt: issued,
+    forecastFor: new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10),
+    source: 'Emergency WA (simulated)',
+  };
 }
 
 /* ---------------------------------- Movements --------------------------------- */
@@ -411,6 +414,7 @@ export function startMockMode(): () => void {
   if (!seeded) {
     upsertIncidents(buildMockIncidents());
     upsertWeather(buildMockWeather());
+    upsertFireDanger(buildMockFireDanger());
     upsertMovements(buildMockMovements());
     seeded = true;
   }

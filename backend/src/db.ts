@@ -9,12 +9,14 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config';
+import { distanceToGeometryKm } from './utils/geo';
 import type {
   AircraftTrackPoint,
   AirportMovement,
   DashboardState,
   FeedHealth,
   FeedStatus,
+  FireDangerRating,
   OpsIncident,
   RescueAircraft,
   WeatherTelemetry,
@@ -107,6 +109,18 @@ CREATE TABLE IF NOT EXISTS movements (
   updated_at        TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_movements_scheduled ON movements (scheduled_at);
+
+CREATE TABLE IF NOT EXISTS fire_danger (
+  id              INTEGER PRIMARY KEY CHECK (id = 1),
+  area            TEXT NOT NULL,
+  area_name       TEXT NOT NULL,
+  rating          TEXT NOT NULL,
+  behaviour_index INTEGER,
+  issued_at       TEXT NOT NULL,
+  forecast_for    TEXT NOT NULL,
+  source          TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS feed_health (
   source          TEXT PRIMARY KEY,
@@ -552,6 +566,68 @@ export function upsertWeather(items: WeatherTelemetry[]): number {
   return items.length;
 }
 
+/* ------------------------------- Fire danger ------------------------------ */
+
+interface FireDangerRow {
+  area: string;
+  area_name: string;
+  rating: string;
+  behaviour_index: number | null;
+  issued_at: string;
+  forecast_for: string;
+  source: string;
+}
+
+const UPSERT_FIRE_DANGER_SQL = `
+INSERT INTO fire_danger (
+  id, area, area_name, rating, behaviour_index, issued_at, forecast_for,
+  source, updated_at
+) VALUES (
+  1, @area, @areaName, @rating, @behaviourIndex, @issuedAt, @forecastFor,
+  @source, @now
+)
+ON CONFLICT(id) DO UPDATE SET
+  area            = excluded.area,
+  area_name       = excluded.area_name,
+  rating          = excluded.rating,
+  behaviour_index = excluded.behaviour_index,
+  issued_at       = excluded.issued_at,
+  forecast_for    = excluded.forecast_for,
+  source          = excluded.source,
+  updated_at      = excluded.updated_at
+`;
+
+export function upsertFireDanger(rating: FireDangerRating): void {
+  stmt(UPSERT_FIRE_DANGER_SQL).run({
+    area: rating.area,
+    areaName: rating.areaName,
+    rating: rating.rating,
+    behaviourIndex: rating.behaviourIndex,
+    issuedAt: rating.issuedAt,
+    forecastFor: rating.forecastFor,
+    source: rating.source,
+    now: new Date().toISOString(),
+  });
+  notifyChange();
+}
+
+export function getFireDanger(): FireDangerRating | null {
+  const row = stmt(
+    `SELECT area, area_name, rating, behaviour_index, issued_at, forecast_for, source
+     FROM fire_danger WHERE id = 1`
+  ).get() as FireDangerRow | undefined;
+  if (!row) return null;
+  return {
+    area: row.area,
+    areaName: row.area_name,
+    rating: row.rating,
+    behaviourIndex: row.behaviour_index,
+    issuedAt: row.issued_at,
+    forecastFor: row.forecast_for,
+    source: row.source,
+  };
+}
+
 /* -------------------------------- Movements ------------------------------- */
 
 interface MovementRow {
@@ -738,7 +814,15 @@ export function getFeedHealth(): FeedHealth[] {
 export function getState(): DashboardState {
   const incidents = (
     stmt('SELECT * FROM incidents ORDER BY issued_at DESC LIMIT 250').all() as IncidentRow[]
-  ).map(mapIncident);
+  )
+    .map(mapIncident)
+    // Old deployments stored a wider scope. Drop anything outside the current
+    // outer ring at read time so stale rows cannot reappear on the map.
+    .filter((incident) => {
+      if (!incident.geometry) return true;
+      const distance = distanceToGeometryKm(incident.geometry, config.ykdd);
+      return distance === null || distance <= config.flight.radiusKm;
+    });
 
   const trailCutoff = new Date(
     Date.now() - config.flight.trailMin * 60_000
@@ -759,11 +843,17 @@ export function getState(): DashboardState {
       `SELECT * FROM aircraft
        ORDER BY is_priority_rescue DESC, is_inbound DESC, distance_km ASC`
     ).all() as AircraftRow[]
-  ).map((row) => mapAircraft(row, trails.get(row.icao24) ?? []));
+  )
+    .map((row) => mapAircraft(row, trails.get(row.icao24) ?? []))
+    .filter((ac) => ac.distanceToYkddKm <= config.flight.radiusKm);
 
   const weather = (
     stmt('SELECT * FROM weather').all() as WeatherRow[]
-  ).map(mapWeather);
+  )
+    .map(mapWeather)
+    // Drop rows left behind by older, wider-scope deployments or by explicit
+    // station lists that no longer include them.
+    .filter((station) => config.weatherStations.includes(station.stationId));
   weather.sort((a, b) => {
     if (a.stationId === config.ykdd.icao) return -1;
     if (b.stationId === config.ykdd.icao) return 1;
@@ -780,6 +870,7 @@ export function getState(): DashboardState {
     movements: getUpcomingMovements(config.schedule.windowHours),
     movementWindowHours: config.schedule.windowHours,
     weather,
+    fireDanger: getFireDanger(),
     health: getFeedHealth(),
   };
 }
