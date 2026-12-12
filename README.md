@@ -198,9 +198,9 @@ All values are optional; compose supplies the defaults shown.
 | `MYFIREWATCH_LAYER` | `layer7_fhs_last_0_72.shp` | Hotspot age layer (0-72 h). |
 | `ROADS_POLL_SEC` | `900` | Main Roads WA (SHA-256 change detection). |
 | `WEATHER_POLL_SEC` | `600` | METAR cadence. |
-| `FORECAST_POLL_SEC` | `1800` | Open-Meteo daily forecast cadence. |
+| `FORECAST_POLL_SEC` | `1800` | Open-Meteo current conditions and daily outlook cadence. |
 | `FORECAST_DAYS` | `4` | Days requested and displayed. |
-| `FORECAST_URL` | Open-Meteo daily endpoint | `{lat}`, `{lon}`, `{days}` substituted; WMO codes, rain and wind units are fixed by the template. |
+| `FORECAST_URL` | Open-Meteo current + daily endpoint | `{lat}`, `{lon}`, `{days}` substituted; WMO codes, rain and wind units are fixed by the template. |
 | `SCHEDULE_ENABLED` | `true` | Enables the FlightAware YKDD movements worker. |
 | `SCHEDULE_POLL_SEC` | `300` | Movements board cadence. |
 | `SCHEDULE_WINDOW_HOURS` | `12` | How far ahead the movements panel looks. |
