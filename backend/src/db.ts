@@ -19,6 +19,7 @@ import type {
   FireDangerRating,
   OpsIncident,
   RescueAircraft,
+  WeatherCurrent,
   WeatherForecast,
   WeatherForecastDay,
   WeatherTelemetry,
@@ -125,12 +126,13 @@ CREATE TABLE IF NOT EXISTS fire_danger (
 );
 
 CREATE TABLE IF NOT EXISTS weather_forecast (
-  id         INTEGER PRIMARY KEY CHECK (id = 1),
-  location   TEXT NOT NULL,
-  issued_at  TEXT NOT NULL,
-  days_json  TEXT NOT NULL,
-  source     TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  id           INTEGER PRIMARY KEY CHECK (id = 1),
+  location     TEXT NOT NULL,
+  issued_at    TEXT NOT NULL,
+  current_json TEXT,
+  days_json    TEXT NOT NULL,
+  source       TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS feed_health (
@@ -203,7 +205,21 @@ export function initDb(): void {
   database.pragma('synchronous = NORMAL');
   database.pragma('busy_timeout = 5000');
   database.exec(SCHEMA_SQL);
+  migrateForecastColumns(database);
   purgeRetiredSources();
+}
+
+/**
+ * Additive migration for volumes created before current conditions were part
+ * of the forecast contract. CREATE TABLE IF NOT EXISTS does not add columns.
+ */
+function migrateForecastColumns(db: Database.Database): void {
+  const columns = db.prepare('PRAGMA table_info(weather_forecast)').all() as Array<{
+    name: string;
+  }>;
+  if (!columns.some((column) => column.name === 'current_json')) {
+    db.exec('ALTER TABLE weather_forecast ADD COLUMN current_json TEXT');
+  }
 }
 
 export function closeDb(): void {
@@ -582,25 +598,31 @@ export function upsertWeather(items: WeatherTelemetry[]): number {
 interface ForecastRow {
   location: string;
   issued_at: string;
+  current_json: string | null;
   days_json: string;
   source: string;
 }
 
 const UPSERT_FORECAST_SQL = `
-INSERT INTO weather_forecast (id, location, issued_at, days_json, source, updated_at)
-VALUES (1, @location, @issuedAt, @daysJson, @source, @now)
+INSERT INTO weather_forecast (
+  id, location, issued_at, current_json, days_json, source, updated_at
+) VALUES (
+  1, @location, @issuedAt, @currentJson, @daysJson, @source, @now
+)
 ON CONFLICT(id) DO UPDATE SET
-  location   = excluded.location,
-  issued_at  = excluded.issued_at,
-  days_json  = excluded.days_json,
-  source     = excluded.source,
-  updated_at = excluded.updated_at
+  location     = excluded.location,
+  issued_at    = excluded.issued_at,
+  current_json = excluded.current_json,
+  days_json    = excluded.days_json,
+  source       = excluded.source,
+  updated_at   = excluded.updated_at
 `;
 
 export function upsertForecast(forecast: WeatherForecast): void {
   stmt(UPSERT_FORECAST_SQL).run({
     location: forecast.location,
     issuedAt: forecast.issuedAt,
+    currentJson: forecast.current ? JSON.stringify(forecast.current) : null,
     daysJson: JSON.stringify(forecast.days),
     source: forecast.source,
     now: new Date().toISOString(),
@@ -610,7 +632,8 @@ export function upsertForecast(forecast: WeatherForecast): void {
 
 export function getForecast(): WeatherForecast | null {
   const row = stmt(
-    'SELECT location, issued_at, days_json, source FROM weather_forecast WHERE id = 1'
+    `SELECT location, issued_at, current_json, days_json, source
+     FROM weather_forecast WHERE id = 1`
   ).get() as ForecastRow | undefined;
   if (!row) return null;
 
@@ -623,10 +646,21 @@ export function getForecast(): WeatherForecast | null {
   }
   if (days.length === 0) return null;
 
+  let current: WeatherCurrent | null = null;
+  if (row.current_json) {
+    try {
+      const parsed = JSON.parse(row.current_json) as unknown;
+      if (parsed && typeof parsed === 'object') current = parsed as WeatherCurrent;
+    } catch {
+      current = null;
+    }
+  }
+
   return {
     location: row.location,
     issuedAt: row.issued_at,
     source: row.source,
+    current,
     days,
   };
 }

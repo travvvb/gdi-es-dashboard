@@ -398,6 +398,28 @@ button {
   font-weight: 700;
 }
 
+.wx-condition {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line-soft);
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.wx-condition-text {
+  color: var(--cyan);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
 /* Forecast strip -------------------------------------------------------- */
 
 .hud-forecast {
@@ -465,6 +487,18 @@ button {
 
 .forecast-day.is-today .forecast-date {
   color: var(--cyan);
+}
+
+.forecast-cond {
+  max-width: 54px;
+  font-family: var(--mono);
+  font-size: 6.5px;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .forecast-temp {
@@ -1746,6 +1780,12 @@ a.movement-row:hover {
   transform: rotate(45deg) scale(0.82);
 }
 
+.swatch-mine {
+  border-radius: 50%;
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.22);
+}
+
 .segmented {
   display: flex;
   border: 1px solid var(--line);
@@ -2385,6 +2425,38 @@ a.movement-row:hover {
 .place-marker.place-community .place-label {
   color: #a7f3d0;
   border-color: rgba(52, 211, 153, 0.32);
+}
+
+.place-marker.place-mine .place-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.28);
+}
+
+.place-marker.place-mine .place-label {
+  font-size: 6.5px;
+  letter-spacing: 0.06em;
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.3);
+  background: rgba(20, 13, 4, 0.78);
+}
+
+.place-label.is-left {
+  left: auto;
+  right: 18px;
+  text-align: right;
+}
+
+.place-marker.place-mine.is-selected .place-dot {
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.28), 0 0 10px rgba(245, 158, 11, 0.7);
+}
+
+.place-marker.place-mine.is-selected .place-label {
+  color: #fef3c7;
+  border-color: rgba(245, 158, 11, 0.7);
 }
 
 .place-marker.is-selected .place-dot {

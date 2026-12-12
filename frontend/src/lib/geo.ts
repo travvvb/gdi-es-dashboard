@@ -178,27 +178,36 @@ export const AIRSTRIPS: Airstrip[] = AIRSTRIP_CANDIDATES.filter(
   (strip) => haversineKm(YKDD, strip) <= SCOPE_RADIUS_KM
 ).sort((a, b) => haversineKm(YKDD, a) - haversineKm(YKDD, b));
 
+export type PlaceKind = 'roadhouse' | 'community' | 'mine';
+
 export interface Place {
   id: string;
   /** Full display name. */
   name: string;
   /** Compact map label. */
   short: string;
-  kind: 'roadhouse' | 'community';
+  kind: PlaceKind;
+  /** Company or joint venture, for mine sites. */
+  operator?: string;
   lat: number;
   lon: number;
   note: string;
+  /** Put the map label on the opposite side to avoid crowded mine clusters. */
+  labelSide?: 'left' | 'right';
 }
 
 /**
- * Fixed community / traveller waypoints inside the operating scope. These are
- * static geography, not live feeds, and are shown for orientation only.
+ * Fixed community, traveller and minesite waypoints inside the operating
+ * scope. These are static geography, not live feeds, and are shown for
+ * orientation only.
  *
  * Auski coordinates validated against OpenStreetMap (Auski Tourist Village,
  * Wittenoom-Munjina Road, Mulga Downs WA 6751). Youngaleena Bunlima is the
- * community gazetted in the Mulga Downs area, north-west of YKDD.
+ * community gazetted in the Mulga Downs area, north-west of YKDD. Mine
+ * coordinates are published site locations cross-checked against Wikidata /
+ * OpenStreetMap; the list is filtered again against the 100 km ring below.
  */
-export const PLACES: Place[] = [
+const PLACE_CANDIDATES: Place[] = [
   {
     id: 'youngaleena-bunlima',
     name: 'Youngaleena Bunlima Community',
@@ -219,7 +228,169 @@ export const PLACES: Place[] = [
     note:
       'Roadhouse and traveller services at the Fortescue River crossing on the Great Northern Highway, at the Wittenoom–Munjina Road turn-off. Useful fuel and welfare stop on the western access corridor.',
   },
+  /* Minesites inside the 100 km ring, sorted by distance from YKDD. --------- */
+  {
+    id: 'christmas-creek',
+    name: 'Christmas Creek Mine',
+    short: 'CHRISTMAS CREEK',
+    kind: 'mine',
+    operator: 'Fortescue',
+    lat: -22.3794,
+    lon: 119.1182,
+    labelSide: 'right',
+    note:
+      'Fortescue iron ore operation about 15 km north-east of YKDD, with the Christmas Creek aerodrome and FIFO village nearby. Active open-pit mining and ore processing.',
+  },
+  {
+    id: 'yandi',
+    name: 'Yandi Mine',
+    short: 'YANDI',
+    kind: 'mine',
+    operator: 'BHP',
+    lat: -22.7337,
+    lon: 119.118,
+    labelSide: 'left',
+    note:
+      'BHP iron ore operation about 26 km south of YKDD. One of the longest-running mines in the central Pilbara, with dedicated haulage infrastructure to Port Hedland.',
+  },
+  {
+    id: 'yandicoogina',
+    name: 'Yandicoogina Mine',
+    short: 'YANDICOOGINA',
+    kind: 'mine',
+    operator: 'Rio Tinto',
+    lat: -22.7691,
+    lon: 119.23,
+    labelSide: 'right',
+    note:
+      'Rio Tinto iron ore operation about 33 km south-east of YKDD in the Marillana Creek area. Active open-pit mining and rail load-out.',
+  },
+  {
+    id: 'iron-valley',
+    name: 'Iron Valley Mine',
+    short: 'IRON VALLEY',
+    kind: 'mine',
+    operator: 'Mineral Resources',
+    lat: -22.7306,
+    lon: 119.3183,
+    labelSide: 'right',
+    note:
+      'Iron ore operation about 35 km south-east of YKDD, operated by Mineral Resources and road-hauled to Port Hedland. Check haulage traffic on the eastern access roads.',
+  },
+  {
+    id: 'cloudbreak',
+    name: 'Cloudbreak Mine',
+    short: 'CLOUDBREAK',
+    kind: 'mine',
+    operator: 'Fortescue',
+    lat: -22.324,
+    lon: 119.397,
+    labelSide: 'right',
+    note:
+      'Fortescue iron ore operation about 39 km north-east of YKDD. Large open-pit complex with its own aerodrome and FIFO village.',
+  },
+  {
+    id: 'area-c',
+    name: 'Area C Mine',
+    short: 'AREA C',
+    kind: 'mine',
+    operator: 'BHP',
+    lat: -22.92,
+    lon: 118.974,
+    labelSide: 'right',
+    note:
+      'BHP iron ore hub about 47 km south-west of YKDD, combining the former Area C and Orebody 18 operations. Major rail loading and FIFO facilities.',
+  },
+  {
+    id: 'hope-downs',
+    name: 'Hope Downs Mine',
+    short: 'HOPE DOWNS',
+    kind: 'mine',
+    operator: 'Rio Tinto / Hancock JV',
+    lat: -22.958,
+    lon: 119.126,
+    labelSide: 'right',
+    note:
+      'Rio Tinto and Hancock Prospecting joint-venture iron ore operation about 51 km south of YKDD. Includes the Hope Downs 1 and 4 pits and rail load-out.',
+  },
+  {
+    id: 'south-flank',
+    name: 'South Flank Mine',
+    short: 'SOUTH FLANK',
+    kind: 'mine',
+    operator: 'BHP',
+    lat: -22.9908,
+    lon: 118.8786,
+    labelSide: 'left',
+    note:
+      'BHP iron ore operation about 58 km south-west of YKDD, adjacent to Mining Area C. One of the largest open-pit iron ore mines in the Pilbara.',
+  },
+  {
+    id: 'wonmunna',
+    name: 'Wonmunna Mine',
+    short: 'WONMUNNA',
+    kind: 'mine',
+    operator: 'Mineral Resources',
+    lat: -23.0725,
+    lon: 119.0869,
+    labelSide: 'right',
+    note:
+      'Iron ore operation about 63 km south of YKDD, operated by Mineral Resources. Road-hauled product; watch for heavy vehicle traffic on the southern corridors.',
+  },
+  {
+    id: 'rhodes-ridge',
+    name: 'Rhodes Ridge Project',
+    short: 'RHODES RIDGE',
+    kind: 'mine',
+    operator: 'Rio Tinto',
+    lat: -23.0969,
+    lon: 119.3664,
+    labelSide: 'right',
+    note:
+      'Major iron ore development about 72 km south-east of YKDD, with its own airstrip. Construction and study activity may generate additional air traffic in the area.',
+  },
+  {
+    id: 'west-angelas',
+    name: 'West Angelas Mine',
+    short: 'WEST ANGELAS',
+    kind: 'mine',
+    operator: 'Rio Tinto',
+    lat: -23.173,
+    lon: 118.765,
+    labelSide: 'left',
+    note:
+      'Rio Tinto iron ore operation about 81 km south-west of YKDD, just inside the 80 km emphasis ring edge. Includes the Coondewanna camp and aerodrome.',
+  },
+  {
+    id: 'roy-hill',
+    name: 'Roy Hill Mine',
+    short: 'ROY HILL',
+    kind: 'mine',
+    operator: 'Roy Hill Holdings',
+    lat: -22.6219,
+    lon: 119.958,
+    labelSide: 'left',
+    note:
+      'Roy Hill iron ore operation about 91 km east of YKDD, with a dedicated aerodrome and rail line to Port Hedland. Regular FIFO traffic operates into the site.',
+  },
+  {
+    id: 'marandoo',
+    name: 'Marandoo Mine',
+    short: 'MARANDOO',
+    kind: 'mine',
+    operator: 'Rio Tinto',
+    lat: -22.6402,
+    lon: 118.121,
+    labelSide: 'right',
+    note:
+      'Rio Tinto iron ore operation about 99 km west of YKDD, just inside the western edge of the 100 km ring. Terrain and distance can limit radio and ADS-B coverage there.',
+  },
 ];
+
+/** Only waypoints inside the outer ring are exposed to the UI. */
+export const PLACES: Place[] = PLACE_CANDIDATES.filter(
+  (place) => haversineKm(YKDD, place) <= SCOPE_RADIUS_KM
+);
 
 type Position = [number, number];
 

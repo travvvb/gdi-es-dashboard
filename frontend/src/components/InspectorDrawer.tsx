@@ -156,6 +156,23 @@ function StationDetail({
   now: number;
   forecast: WeatherForecast | null;
 }) {
+  // The Open-Meteo current block is co-located with the YKDD forecast, so it is
+  // only meaningful for the aerodrome station itself.
+  const current = station.stationId === 'YKDD' ? forecast?.current ?? null : null;
+  const currentRows: Array<[string, string]> = current
+    ? [
+        ['CONDITION', current.summary.toUpperCase()],
+        [
+          'FEELS LIKE',
+          current.apparentTempC === null ? '—' : `${current.apparentTempC.toFixed(1)}°C`,
+        ],
+        [
+          'HUMIDITY',
+          current.humidityPct === null ? '—' : `${Math.round(current.humidityPct)}%`,
+        ],
+      ]
+    : [];
+
   return (
     <>
       <div className="drawer-badges">
@@ -172,6 +189,7 @@ function StationDetail({
         rows={[
           ['STATION', `${station.stationId} · ${station.stationName}`],
           ['OBSERVED', `${fmtDateTime(station.observedAt)} · ${timeAgo(station.observedAt, now)}`],
+          ...currentRows,
           ['TEMPERATURE', station.tempC === null ? '—' : `${station.tempC.toFixed(1)}°C`],
           ['DEWPOINT', station.dewpointC === null ? '—' : `${station.dewpointC.toFixed(1)}°C`],
           ['WIND', `${fmtDeg(station.windDirDeg)} / ${fmtKt(station.windSpeedKt)}`],
@@ -266,20 +284,25 @@ function AirstripDetail({ airstrip }: { airstrip: Airstrip }) {
 function PlaceDetail({ place }: { place: Place }) {
   const distanceKm = haversineKm(YKDD, place);
   const bearing = bearingDeg(YKDD, place);
+  const typeLabel =
+    place.kind === 'mine'
+      ? 'MINESITE'
+      : place.kind === 'community'
+        ? 'ABORIGINAL COMMUNITY'
+        : 'TRAVELLER SERVICES';
 
   return (
     <>
       <div className="drawer-badges">
-        <span className="badge badge-op">
-          {place.kind === 'community' ? 'COMMUNITY' : 'ROADHOUSE'}
-        </span>
+        <span className="badge badge-op">{typeLabel}</span>
         <span className="badge badge-op">WITHIN 100 KM</span>
       </div>
 
       <Rows
         rows={[
           ['NAME', place.name],
-          ['TYPE', place.kind === 'community' ? 'ABORIGINAL COMMUNITY' : 'TRAVELLER SERVICES'],
+          ['TYPE', typeLabel],
+          ...(place.operator ? [['OPERATOR', place.operator] as [string, string]] : []),
           ['DIST TO YKDD', fmtDistance(distanceKm)],
           ['BRG FROM YKDD', `${fmtDeg(bearing)} ${compass(bearing)}`],
           ['COORDINATES', fmtCoord(place.lat, place.lon)],
@@ -287,7 +310,9 @@ function PlaceDetail({ place }: { place: Place }) {
       />
 
       <div className="drawer-note">
-        <span className="note-title">LOCAL WAYPOINT</span>
+        <span className="note-title">
+          {place.kind === 'mine' ? 'MINESITE REFERENCE' : 'LOCAL WAYPOINT'}
+        </span>
         {place.note}
       </div>
     </>
@@ -339,10 +364,17 @@ export function InspectorDrawer({ state, selection, onClose }: InspectorDrawerPr
       }
     } else if (selection.kind === 'place') {
       const place = PLACES.find((p) => p.id === selection.id);
-      kindLabel = 'PLACE // LOCAL WAYPOINT';
+      kindLabel =
+        place?.kind === 'mine' ? 'MINESITE // 100 KM SCOPE' : 'PLACE // LOCAL WAYPOINT';
       if (place) {
         title = place.name;
-        subtitle = `${place.kind === 'community' ? 'COMMUNITY' : 'ROADHOUSE'} · ${fmtDistance(haversineKm(YKDD, place))} FROM YKDD`;
+        const role =
+          place.kind === 'mine'
+            ? place.operator?.toUpperCase() ?? 'MINESITE'
+            : place.kind === 'community'
+              ? 'COMMUNITY'
+              : 'ROADHOUSE';
+        subtitle = `${role} · ${fmtDistance(haversineKm(YKDD, place))} FROM YKDD`;
         body = <PlaceDetail place={place} />;
       } else {
         title = 'PLACE NOT FOUND';

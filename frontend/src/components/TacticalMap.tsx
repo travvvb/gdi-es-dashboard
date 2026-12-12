@@ -517,7 +517,7 @@ export function TacticalMap({
         const dot = document.createElement('span');
         dot.className = 'place-dot';
         const label = document.createElement('span');
-        label.className = 'place-label';
+        label.className = `place-label${place.labelSide === 'left' ? ' is-left' : ''}`;
         label.textContent = place.short;
         el.append(dot, label);
         const distance = Math.round(haversineKm(YKDD, place));
@@ -705,13 +705,15 @@ export function TacticalMap({
   useEffect(() => {
     if (!ready) return;
     for (const [id, entry] of placeMarkers.current) {
-      entry.el.style.display = layers.places ? '' : 'none';
+      const isMine = entry.el.classList.contains('place-mine');
+      const visible = isMine ? layers.mines : layers.places;
+      entry.el.style.display = visible ? '' : 'none';
       entry.el.classList.toggle(
         'is-selected',
         selection?.kind === 'place' && selection.id === id
       );
     }
-  }, [ready, layers.places, selection]);
+  }, [ready, layers.places, layers.mines, selection]);
 
   /* ------------------------------- airstrips ------------------------------- */
 
@@ -1055,6 +1057,14 @@ export function TacticalMap({
           >
             <span className="layer-swatch swatch-place" />
             PLACES
+          </button>
+          <button
+            type="button"
+            className={`layer-btn ${layers.mines ? 'is-on' : ''}`}
+            onClick={() => onLayersChange({ mines: !layers.mines })}
+          >
+            <span className="layer-swatch swatch-mine" />
+            MINESITES
           </button>
           <button
             type="button"

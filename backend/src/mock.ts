@@ -344,6 +344,18 @@ function buildMockForecast(): WeatherForecast {
     location: 'YKDD · Gudai-Darri Mine Airport',
     issuedAt: new Date(Date.now() - 26 * 60_000).toISOString(),
     source: 'Open-Meteo (simulated)',
+    current: {
+      observedAt: new Date(Date.now() - 8 * 60_000).toISOString(),
+      tempC: 41.2,
+      apparentTempC: 43.6,
+      humidityPct: 18,
+      windDirDeg: 290,
+      windSpeedKt: 14.2,
+      windGustKt: 22.0,
+      precipitationMm: 0,
+      code: 0,
+      summary: 'Clear',
+    },
     days: [
       {
         date: awstDate(0),

@@ -9,7 +9,11 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { config } from '../config';
 import { ensureFeed, recordFeedHealth, upsertForecast } from '../db';
-import type { WeatherForecast, WeatherForecastDay } from '../schema';
+import type {
+  WeatherCurrent,
+  WeatherForecast,
+  WeatherForecastDay,
+} from '../schema';
 import { errorMessage, fetchJson } from '../utils/http';
 
 export const FORECAST_SOURCE = 'weather_forecast';
@@ -27,13 +31,40 @@ interface OpenMeteoDaily {
   wind_direction_10m_dominant?: Array<number | null>;
 }
 
+interface OpenMeteoCurrent {
+  time?: string;
+  temperature_2m?: number;
+  relative_humidity_2m?: number;
+  apparent_temperature?: number;
+  precipitation?: number;
+  weather_code?: number;
+  wind_speed_10m?: number;
+  wind_direction_10m?: number;
+  wind_gusts_10m?: number;
+  is_day?: number;
+}
+
 interface OpenMeteoResponse {
+  current?: OpenMeteoCurrent;
   daily?: OpenMeteoDaily;
 }
 
 function numeric(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   return null;
+}
+
+/**
+ * Open-Meteo returns local wall-clock time (no offset) when a timezone is
+ * supplied. AWST is fixed at UTC+8 with no daylight saving, so append the
+ * offset before converting to the UTC ISO timestamp used everywhere else.
+ */
+export function awstToIso(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?$/.exec(value);
+  if (!match) return null;
+  const parsed = new Date(`${match[1]}T${match[2]}:${match[3] ?? '00'}+08:00`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
 /** Human label for a WMO weather interpretation code. */
@@ -60,9 +91,30 @@ export function buildForecastUrl(): string {
     .replace('{days}', String(config.forecast.days));
 }
 
+/** Map the Open-Meteo current block onto the shared forecast contract. */
+function parseCurrent(current: OpenMeteoCurrent | undefined): WeatherCurrent | null {
+  if (!current) return null;
+  const observedAt = awstToIso(current.time);
+  if (!observedAt) return null;
+  const code = numeric(current.weather_code);
+  return {
+    observedAt,
+    tempC: numeric(current.temperature_2m),
+    apparentTempC: numeric(current.apparent_temperature),
+    humidityPct: numeric(current.relative_humidity_2m),
+    windDirDeg: numeric(current.wind_direction_10m),
+    windSpeedKt: numeric(current.wind_speed_10m),
+    windGustKt: numeric(current.wind_gusts_10m),
+    precipitationMm: numeric(current.precipitation),
+    code,
+    summary: wmoSummary(code),
+  };
+}
+
 /** Map the Open-Meteo daily block onto the shared forecast contract. */
 export function parseForecast(data: unknown): WeatherForecast | null {
-  const daily = (data as OpenMeteoResponse | null)?.daily;
+  const response = data as OpenMeteoResponse | null;
+  const daily = response?.daily;
   const dates = daily?.time;
   if (!daily || !Array.isArray(dates) || dates.length === 0) return null;
 
@@ -90,6 +142,7 @@ export function parseForecast(data: unknown): WeatherForecast | null {
     location: `${config.ykdd.icao} · ${config.ykdd.name}`,
     issuedAt: new Date().toISOString(),
     source: 'Open-Meteo',
+    current: parseCurrent(response?.current),
     days: days.slice(0, Math.max(1, config.forecast.days)),
   };
 }
@@ -122,6 +175,8 @@ export async function pollForecast(log?: FastifyBaseLogger): Promise<void> {
         first: forecast.days[0]?.date,
         maxC: forecast.days[0]?.maxTempC,
         minC: forecast.days[0]?.minTempC,
+        now: forecast.current?.summary,
+        nowC: forecast.current?.tempC,
       },
       'Forecast poll ok'
     );

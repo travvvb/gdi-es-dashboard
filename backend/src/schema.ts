@@ -113,11 +113,29 @@ export interface WeatherForecastDay {
   windSpeedKt: number | null;
 }
 
+/** Current conditions at YKDD from the forecast provider (not the METAR). */
+export interface WeatherCurrent {
+  /** Observation time converted from AWST to ISO-8601 UTC. */
+  observedAt: string;
+  tempC: number | null;
+  apparentTempC: number | null;
+  humidityPct: number | null;
+  windDirDeg: number | null;
+  windSpeedKt: number | null;
+  windGustKt: number | null;
+  precipitationMm: number | null;
+  /** WMO weather interpretation code. */
+  code: number | null;
+  summary: string;
+}
+
 export interface WeatherForecast {
   location: string;
   /** When the forecast provider was polled, ISO-8601 UTC. */
   issuedAt: string;
   source: string;
+  /** Current conditions co-located with the daily outlook. */
+  current: WeatherCurrent | null;
   days: WeatherForecastDay[];
 }
 

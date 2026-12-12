@@ -4,6 +4,7 @@ import {
   fireDangerColor,
   fmtClock,
   fmtDateShort,
+  fmtDateTime,
   fmtDeg,
   fmtKt,
   fmtQnh,
@@ -14,6 +15,23 @@ import type { DashboardState } from '../types';
 interface TopHudProps {
   state: DashboardState | null;
   connected: boolean;
+}
+
+/** Very short condition token so three forecast days fit in the HUD strip. */
+function shortCondition(code: number | null): string {
+  if (code === null) return '—';
+  if (code === 0) return 'CLEAR';
+  if (code === 1) return 'M/CLEAR';
+  if (code === 2) return 'P/CLOUD';
+  if (code === 3) return 'OVERCAST';
+  if (code === 45 || code === 48) return 'FOG';
+  if (code >= 51 && code <= 57) return 'DRIZZLE';
+  if (code >= 61 && code <= 67) return 'RAIN';
+  if (code >= 71 && code <= 77) return 'SNOW';
+  if (code >= 80 && code <= 82) return 'SHOWERS';
+  if (code === 85 || code === 86) return 'SNOW';
+  if (code >= 95) return 'STORM';
+  return '—';
 }
 
 function Counter({
@@ -54,6 +72,7 @@ export function TopHud({ state, connected }: TopHudProps) {
   const fireDanger = state?.fireDanger ?? null;
   const fireColor = fireDangerColor(fireDanger?.rating);
   const forecast = state?.forecast ?? null;
+  const current = forecast?.current ?? null;
 
   return (
     <header className="hud">
@@ -115,6 +134,20 @@ export function TopHud({ state, connected }: TopHudProps) {
                 {wx.flightCategory}
               </span>
             </div>
+            {current && (
+              <div
+                className="wx-condition"
+                title={`Open-Meteo current conditions · observed ${fmtDateTime(current.observedAt)}`}
+              >
+                <span className="wx-condition-text">{current.summary.toUpperCase()}</span>
+                {current.apparentTempC !== null && (
+                  <span>FEELS {Math.round(current.apparentTempC)}°</span>
+                )}
+                {current.humidityPct !== null && (
+                  <span>{Math.round(current.humidityPct)}% RH</span>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <div className="wx-pill is-empty">YKDD // NO METAR</div>
@@ -137,6 +170,7 @@ export function TopHud({ state, connected }: TopHudProps) {
                 <span className="forecast-date">
                   {index === 0 ? 'TODAY' : fmtWeekday(day.date)}
                 </span>
+                <span className="forecast-cond">{shortCondition(day.code)}</span>
                 <span className="forecast-temp">
                   <span className="forecast-max">
                     {day.maxTempC === null ? '—' : `${Math.round(day.maxTempC)}°`}

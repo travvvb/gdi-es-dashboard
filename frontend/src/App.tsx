@@ -21,6 +21,7 @@ export default function App() {
     roads: true,
     hotspots: true,
     places: true,
+    mines: true,
     airstrips: true,
     traffic: 'all',
   });
