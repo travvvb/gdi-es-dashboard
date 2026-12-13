@@ -7,12 +7,14 @@ import { config } from '../config';
 import {
   countAdsbMovements,
   ensureFeed,
+  getMovementIdentsForTracking,
   hasRecentAdsbMovement,
   recordFeedHealth,
   syncAircraft,
   upsertMovements,
 } from '../db';
 import type {
+  AircraftTrackPoint,
   AirportMovement,
   OperatorCategory,
   RescueAircraft,
@@ -24,6 +26,10 @@ import {
 } from '../utils/geo';
 import { errorMessage, fetchJson } from '../utils/http';
 import {
+  FlightAwareFlight,
+  getFlightAwareTrackFlights,
+} from './flightawareTrack';
+import {
   hasScheduleFailed,
   MOVEMENT_FALLBACK_LABEL,
   MOVEMENT_FALLBACK_SOURCE,
@@ -31,6 +37,12 @@ import {
 
 export const ADSB_SOURCE = 'adsb';
 export const ADSB_LABEL = 'ADS-B · 3 mirrors merged';
+export const FA_TRACK_SOURCE = 'flightaware_track';
+export const FA_TRACK_LABEL = 'FlightAware · live tracks';
+const FA_STALE_AFTER_MS = Math.max(
+  120_000,
+  config.flight.flightawareTrackSec * 3_000
+);
 const STALE_AFTER_MS = Math.max(60_000, config.flight.pollSec * 4_000);
 const INBOUND_ANGLE_TOLERANCE_DEG = 35;
 /** Last-observed state per airframe, used to spot ground/air transitions. */
@@ -292,6 +304,152 @@ export function parseOpenSkyResponse(
   return parseAdsbResponse({ ac: converted }, seenAt);
 }
 
+/**
+ * Convert FlightAware track-poll flights into the shared aircraft contract.
+ * FlightAware altitudes are in hundreds of feet and track coordinates are
+ * [longitude, latitude]. Only airborne flights with a fresh position inside
+ * the 100 km ring are returned.
+ */
+export function parseFlightawareFlights(
+  flights: FlightAwareFlight[],
+  seenAt = new Date()
+): RescueAircraft[] {
+  const ykdd = { lat: config.ykdd.lat, lon: config.ykdd.lon };
+  const nowMs = seenAt.getTime();
+  const trailCutoffMs = nowMs - config.flight.trailMin * 60_000;
+  const out: RescueAircraft[] = [];
+
+  for (const flight of flights) {
+    if (flight.blocked) continue;
+    if ((flight.flightStatus ?? '').toLowerCase() !== 'airborne') continue;
+
+    const points: Array<{
+      lat: number;
+      lon: number;
+      sec: number;
+      alt: number | null;
+      gs: number | null;
+    }> = [];
+
+    for (const point of flight.track ?? []) {
+      const coord = point.coord;
+      if (!Array.isArray(coord) || coord.length < 2) continue;
+      const lat = num(coord[1]);
+      const lon = num(coord[0]);
+      const sec = num(point.timestamp);
+      if (lat === null || lon === null || sec === null || sec <= 0) continue;
+      points.push({
+        lat,
+        lon,
+        sec,
+        alt: num(point.alt),
+        gs: num(point.gs),
+      });
+    }
+
+    if (points.length === 0) continue;
+    points.sort((a, b) => a.sec - b.sec);
+    const last = points[points.length - 1];
+    if (!last) continue;
+
+    // Ignore stale or clock-skewed tracks; a circling aircraft should produce
+    // a position every few seconds to a couple of minutes.
+    const ageSec = (nowMs - last.sec * 1_000) / 1_000;
+    if (ageSec > 600 || ageSec < -120) continue;
+
+    const position = { lat: last.lat, lon: last.lon };
+    const distanceKm = haversineKm(ykdd, position);
+    if (distanceKm > config.flight.radiusKm) continue;
+
+    const ident = (flight.displayIdent ?? flight.ident ?? '')
+      .trim()
+      .toUpperCase();
+    if (!ident) continue;
+
+    const tail = flight.aircraft?.tail?.trim().toUpperCase() || undefined;
+    const rawHex = (flight.hexid ?? '').trim().toLowerCase();
+    const icao24 = /^[0-9a-f]{6}$/.test(rawHex)
+      ? rawHex
+      : `fa-${ident.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+
+    const bearingToYkddDeg = initialBearingDeg(position, ykdd);
+    const altitudeHundredsFt = last.alt ?? num(flight.altitude);
+    const altitudeFt =
+      altitudeHundredsFt !== null ? Math.round(altitudeHundredsFt * 100) : null;
+    const groundSpeedKt = last.gs ?? num(flight.groundspeed);
+
+    let verticalRateFpm: number | null = null;
+    for (let i = points.length - 2; i >= 0; i -= 1) {
+      const previous = points[i];
+      if (!previous || previous.alt === null || last.alt === null) break;
+      const deltaSec = last.sec - previous.sec;
+      if (deltaSec <= 0 || deltaSec > 180) continue;
+      verticalRateFpm = Math.round(
+        ((last.alt - previous.alt) * 100 * 60) / deltaSec
+      );
+      break;
+    }
+
+    let headingDeg = num(flight.heading);
+    if (headingDeg === null && points.length >= 2) {
+      const previous = points[points.length - 2];
+      if (previous) {
+        headingDeg = initialBearingDeg(previous, position);
+      }
+    }
+
+    const trail: AircraftTrackPoint[] = points
+      .filter(
+        (point) =>
+          point.sec * 1_000 >= trailCutoffMs &&
+          haversineKm(ykdd, point) <= config.flight.radiusKm
+      )
+      .slice(-20)
+      .map((point) => ({
+        lat: point.lat,
+        lon: point.lon,
+        seenAt: new Date(point.sec * 1_000).toISOString(),
+      }));
+
+    const { operatorCategory, isPriorityRescue } = classifyOperator(
+      ident,
+      tail ?? '',
+      ''
+    );
+
+    out.push({
+      icao24,
+      callsign: ident,
+      ...(tail ? { registration: tail } : {}),
+      ...(flight.aircraft?.type
+        ? { aircraftType: flight.aircraft.type.toUpperCase() }
+        : {}),
+      operatorCategory,
+      isPriorityRescue,
+      lat: last.lat,
+      lon: last.lon,
+      altitudeFt,
+      groundSpeedKt,
+      verticalRateFpm,
+      headingDeg,
+      distanceToYkddKm: Math.round(distanceKm * 10) / 10,
+      bearingToYkddDeg: Math.round(bearingToYkddDeg * 10) / 10,
+      isInboundToYkdd: isInboundToYkdd({
+        distanceKm,
+        bearingToYkddDeg,
+        headingDeg,
+        altitudeFt,
+        verticalRateFpm,
+      }),
+      isStaleLastKnown: false,
+      trail,
+      lastSeenAt: new Date(last.sec * 1_000).toISOString(),
+    });
+  }
+
+  return out;
+}
+
 function buildUrls(): string[] {
   // adsb.lol / adsb.fi take a radius in nautical miles with a 250 nm cap.
   const radiusNm = Math.min(250, Math.ceil(config.flight.radiusKm / 1.852));
@@ -432,6 +590,16 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
   const pollStartedAt = new Date().toISOString();
   const urls = buildUrls();
 
+  // Community ADS-B is blind over much of the Pilbara. Follow the configured
+  // watch list plus any FlightAware board flight that is due through YKDD.
+  const faWatch = [
+    ...config.flight.flightawareWatch,
+    ...getMovementIdentsForTracking(),
+  ];
+  if (config.flight.flightawareTrackEnabled && faWatch.length > 0) {
+    ensureFeed(FA_TRACK_SOURCE, FA_TRACK_LABEL, FA_STALE_AFTER_MS);
+  }
+
   const openskyDue =
     Boolean(config.flight.openskyUrl) &&
     Date.now() - lastOpenSkyAttemptMs >= config.flight.openskyIntervalSec * 1_000;
@@ -445,7 +613,7 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
     return parseOpenSkyResponse(data);
   };
 
-  const [results, openSky] = await Promise.all([
+  const [results, openSky, faTrack] = await Promise.all([
     Promise.allSettled(
       urls.map(async (url) => {
         const data = await fetchJson<AdsbResponse>(url, {
@@ -466,6 +634,7 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
             error: errorMessage(err),
           }))
       : Promise.resolve(null),
+    getFlightAwareTrackFlights(faWatch),
   ]);
 
   const all: RescueAircraft[] = [];
@@ -508,6 +677,24 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
     }
   }
 
+  const adsbAll = all.slice();
+  const faAircraft = parseFlightawareFlights(faTrack.flights);
+  all.push(...faAircraft);
+
+  if (faTrack.attempted > 0 && faTrack.refreshed) {
+    const ok = faTrack.succeeded > 0;
+    recordFeedHealth({
+      source: FA_TRACK_SOURCE,
+      label: FA_TRACK_LABEL,
+      ok,
+      itemCount: faAircraft.length,
+      error: ok
+        ? null
+        : (faTrack.errors[0] ?? 'No FlightAware tracks could be read'),
+      staleAfterMs: FA_STALE_AFTER_MS,
+    });
+  }
+
   if (contributed.length === 0) {
     recordFeedHealth({
       source: ADSB_SOURCE,
@@ -516,19 +703,26 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
       error: failures[0] ?? 'No ADS-B endpoint configured',
       staleAfterMs: STALE_AFTER_MS,
     });
-    log?.warn({ failures }, 'ADS-B poll failed on every source');
-    return;
+    if (faAircraft.length === 0) {
+      log?.warn({ failures }, 'ADS-B poll failed on every source');
+      return;
+    }
+    log?.warn(
+      { failures },
+      'ADS-B mirrors failed — serving FlightAware tracks only'
+    );
+  } else {
+    recordFeedHealth({
+      source: ADSB_SOURCE,
+      label: ADSB_LABEL,
+      ok: true,
+      itemCount: mergeAircraft(adsbAll).size,
+      staleAfterMs: STALE_AFTER_MS,
+    });
   }
 
   const merged = [...mergeAircraft(all).values()];
   syncAircraft(merged, pollStartedAt);
-  recordFeedHealth({
-    source: ADSB_SOURCE,
-    label: ADSB_LABEL,
-    ok: true,
-    itemCount: merged.length,
-    staleAfterMs: STALE_AFTER_MS,
-  });
 
   // FlightAware is down: derive observed arrivals/departures from the tracks
   // we are already polling instead of leaving the movements panel empty.
@@ -568,7 +762,12 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
   }
 
   log?.info(
-    { count: merged.length, sources: contributed, failed: failures.length },
+    {
+      count: merged.length,
+      sources: contributed,
+      failed: failures.length,
+      flightaware: faAircraft.length,
+    },
     'ADS-B poll ok'
   );
 }

@@ -93,6 +93,26 @@ export const config = {
       'https://opensky-network.org/api/states/all?lamin={lamin}&lomin={lomin}&lamax={lamax}&lomax={lomax}'
     ),
     openskyIntervalSec: envNumber('FLIGHT_OPENSKY_SEC', 300),
+    /** How long a target missing from a poll stays "live" before LAST KNOWN. */
+    staleGraceSec: envNumber('FLIGHT_STALE_GRACE_SEC', 90),
+    /**
+     * FlightAware per-tail live-track fallback. Community ADS-B has no
+     * terrestrial receivers across much of the Pilbara, so locally important
+     * aircraft (and current YKDD board flights) are polled from FlightAware's
+     * public live-track endpoint and clipped to the 100 km ring.
+     */
+    flightawareTrackEnabled: envBool('FLIGHTAWARE_TRACK_ENABLED', true),
+    flightawareTrackSec: envNumber('FLIGHTAWARE_TRACK_SEC', 120),
+    flightawareWatch: envList('FLIGHTAWARE_WATCH', []),
+    flightawareTrackUrl: envString(
+      'FLIGHTAWARE_TRACK_URL',
+      'https://www.flightaware.com/live/flight/{ident}'
+    ),
+    /** Public JSON poller behind the FlightAware flight page map. */
+    flightawarePollUrl: envString(
+      'FLIGHTAWARE_POLL_URL',
+      'https://www.flightaware.com/ajax/trackpoll.rvt?token={token}&locale=en_US&summary=0'
+    ),
   },
 
   emergency: {

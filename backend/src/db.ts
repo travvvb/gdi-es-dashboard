@@ -486,6 +486,10 @@ export function syncAircraft(live: RescueAircraft[], pollStartedAt: string): num
   const db = getDb();
   const upsert = stmt(UPSERT_AIRCRAFT_SQL);
   const insertTrack = stmt(INSERT_TRACK_SQL);
+  const staleCutoff = new Date(
+    new Date(pollStartedAt).getTime() -
+      Math.max(config.flight.staleGraceSec, config.flight.pollSec * 2) * 1_000
+  ).toISOString();
   const markStale = stmt(
     'UPDATE aircraft SET is_stale = 1 WHERE is_stale = 0 AND last_live_at < ?'
   );
@@ -536,7 +540,7 @@ export function syncAircraft(live: RescueAircraft[], pollStartedAt: string): num
         });
       }
     }
-    markStale.run(pollStartedAt);
+    markStale.run(staleCutoff);
     prune.run(retentionCutoff);
     pruneTracks.run(trailCutoff);
   });
@@ -915,6 +919,23 @@ export function getUpcomingMovements(windowHours: number): AirportMovement[] {
        ORDER BY scheduled_at ASC`
     ).all(from, to) as MovementRow[]
   ).map(mapMovement);
+}
+
+export function getMovementIdentsForTracking(
+  behindMin = 30,
+  aheadMin = 120
+): string[] {
+  const from = new Date(Date.now() - behindMin * 60_000).toISOString();
+  const to = new Date(Date.now() + aheadMin * 60_000).toISOString();
+  const rows = stmt(
+    `SELECT DISTINCT ident FROM movements
+     WHERE scheduled_at >= ? AND scheduled_at <= ?
+       AND status IN ('scheduled', 'enroute', 'departed')
+       AND (source IS NULL OR source != 'adsb')`
+  ).all(from, to) as Array<{ ident: string }>;
+  return rows
+    .map((row) => row.ident.trim().toUpperCase())
+    .filter((ident) => ident.length > 0);
 }
 
 /* ------------------------------- Feed health ------------------------------- */

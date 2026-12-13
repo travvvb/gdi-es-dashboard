@@ -414,20 +414,20 @@ export function TacticalMap({
         source: 'railways',
         layout: { 'line-cap': 'butt', 'line-join': 'round' },
         paint: {
-          'line-color': '#8B5CF6',
+          'line-color': '#7E6E9C',
           'line-width': [
             'interpolate',
             ['linear'],
             ['zoom'],
             5,
-            0.5,
+            0.35,
             9,
-            1.1,
+            0.75,
             13,
-            2.1,
+            1.35,
           ],
-          'line-opacity': 0.5,
-          'line-dasharray': [4, 3],
+          'line-opacity': 0.32,
+          'line-dasharray': [2, 4],
         },
       });
       map.addLayer({
@@ -437,20 +437,20 @@ export function TacticalMap({
         filter: ['==', ['get', 'inside80'], true] as unknown as maplibregl.FilterSpecification,
         layout: { 'line-cap': 'butt', 'line-join': 'round' },
         paint: {
-          'line-color': '#C4B5FD',
+          'line-color': '#9C8EBA',
           'line-width': [
             'interpolate',
             ['linear'],
             ['zoom'],
             6,
-            0.9,
+            0.6,
             10,
-            2,
+            1.1,
             13,
-            3.4,
+            1.8,
           ],
-          'line-opacity': 0.9,
-          'line-dasharray': [6, 3],
+          'line-opacity': 0.45,
+          'line-dasharray': [4, 4],
         },
       });
 

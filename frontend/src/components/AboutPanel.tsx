@@ -21,7 +21,7 @@ const FAQ: Array<{ question: string; answer: string }> = [
   {
     question: 'Where does the data come from?',
     answer:
-      'Public sources: Emergency WA warnings and fire danger, Main Roads WA, BoM METARs, Open-Meteo forecasts, FlightAware movements, community ADS-B feeds, Landgate MyFireWatch hotspots, OpenStreetMap roads and railways, and fixed aerodrome reference data.',
+      'Public sources: Emergency WA warnings and fire danger, Main Roads WA, BoM METARs, Open-Meteo forecasts, FlightAware movements and live tracks, community ADS-B feeds, Landgate MyFireWatch hotspots, OpenStreetMap roads and railways, and fixed aerodrome reference data.',
   },
   {
     question: 'How fresh is the picture?',
