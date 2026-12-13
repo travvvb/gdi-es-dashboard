@@ -198,7 +198,7 @@ All values are optional; compose supplies the defaults shown.
 | `FLIGHT_POLL_SEC` | `15` | ADS-B cadence. |
 | `FLIGHT_STALE_GRACE_SEC` | `90` | How long a target missing from a poll stays live before LAST KNOWN. |
 | `FLIGHTAWARE_TRACK_ENABLED` | `true` | Poll FlightAware live tracks for the watch list and current YKDD board flights when community ADS-B cannot see them. |
-| `FLIGHTAWARE_TRACK_SEC` | `120` | FlightAware per-flight track cadence (page token cached for 10 min). |
+| `FLIGHTAWARE_TRACK_SEC` | `60` | FlightAware per-flight track cadence (page token cached for 30 min). |
 | `FLIGHTAWARE_WATCH` | `VH-LHV` in Compose | Tails or callsigns to follow even without a community receiver; clipped to the 100 km ring. |
 | `EMERGENCY_POLL_SEC` | `180` | Emergency WA / BoM warnings. |
 | `FIRE_DANGER_POLL_SEC` | `1800` | Emergency WA fire-danger ratings. |

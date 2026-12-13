@@ -102,7 +102,7 @@ export const config = {
      * public live-track endpoint and clipped to the 100 km ring.
      */
     flightawareTrackEnabled: envBool('FLIGHTAWARE_TRACK_ENABLED', true),
-    flightawareTrackSec: envNumber('FLIGHTAWARE_TRACK_SEC', 120),
+    flightawareTrackSec: envNumber('FLIGHTAWARE_TRACK_SEC', 60),
     flightawareWatch: envList('FLIGHTAWARE_WATCH', []),
     flightawareTrackUrl: envString(
       'FLIGHTAWARE_TRACK_URL',

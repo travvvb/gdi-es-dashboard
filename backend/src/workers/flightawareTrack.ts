@@ -15,8 +15,8 @@ import { errorMessage, fetchText } from '../utils/http';
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122 Safari/537.36';
 
-/** The page's token is normally good for longer; refresh well before that. */
-const TOKEN_TTL_MS = 10 * 60_000;
+/** The page's token outlives a single poll; refresh well before FlightAware expires it. */
+const TOKEN_TTL_MS = 30 * 60_000;
 
 export interface FlightAwareTrackPoint {
   timestamp?: number;
