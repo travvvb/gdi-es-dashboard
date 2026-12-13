@@ -164,9 +164,11 @@ export type MovementStatus =
   | 'cancelled';
 
 /**
- * A scheduled IFR movement at YKDD, scraped from the public FlightAware
- * airport board. YKDD is a low-traffic FIFO aerodrome, so the board generally
- * exposes only the next movement in each direction.
+ * A scheduled or observed IFR movement at YKDD. The published rows come from
+ * the public FlightAware airport board; when the board is unavailable the
+ * ADS-B worker records observed ground/air transitions with `source: 'adsb'`.
+ * YKDD is a low-traffic FIFO aerodrome, so the board generally exposes only
+ * the next movement in each direction.
  */
 export interface AirportMovement {
   id: string;
@@ -182,6 +184,11 @@ export interface AirportMovement {
    */
   scheduledAt: string;
   status: MovementStatus;
+  /**
+   * Where the row came from. `flightaware` is the published timetable;
+   * `adsb` is an observed arrival/departure derived while the board is down.
+   */
+  source?: 'flightaware' | 'adsb';
   url?: string;
   updatedAt: string; // ISO-8601 UTC
 }

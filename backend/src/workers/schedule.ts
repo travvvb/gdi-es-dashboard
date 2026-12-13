@@ -14,7 +14,13 @@
  */
 import type { FastifyBaseLogger } from 'fastify';
 import { config } from '../config';
-import { ensureFeed, recordFeedHealth, upsertMovements } from '../db';
+import {
+  deleteAdsbMovements,
+  ensureFeed,
+  recordFeedHealth,
+  removeFeedHealth,
+  upsertMovements,
+} from '../db';
 import type {
   AirportMovement,
   MovementDirection,
@@ -24,6 +30,19 @@ import { errorMessage, fetchText } from '../utils/http';
 
 export const SCHEDULE_SOURCE = 'flightaware_schedule';
 export const SCHEDULE_LABEL = 'FlightAware · YKDD movements';
+/** Feed that appears only while movements are being derived from ADS-B. */
+export const MOVEMENT_FALLBACK_SOURCE = 'adsb_movements';
+export const MOVEMENT_FALLBACK_LABEL = 'Movements · ADS-B fallback';
+
+/**
+ * True once a FlightAware poll has failed and no later poll has succeeded.
+ * The ADS-B worker uses this to decide whether to derive observed movements.
+ */
+let scheduleFailed = false;
+
+export function hasScheduleFailed(): boolean {
+  return scheduleFailed;
+}
 
 const STALE_AFTER_MS = Math.max(900_000, config.schedule.pollSec * 3_000);
 /** Western Australia is UTC+8 all year (no daylight saving). */
@@ -58,11 +77,16 @@ const BOARD_RANK: Record<string, number> = {
   scheduled: 1,
 };
 
+export function buildScheduleUrls(icao = config.schedule.airport): string[] {
+  return [config.schedule.urlTemplate, config.schedule.fallbackUrlTemplate]
+    .filter(Boolean)
+    .map((template) =>
+      template.replace('{icao}', encodeURIComponent(icao.trim().toUpperCase()))
+    );
+}
+
 export function buildScheduleUrl(icao = config.schedule.airport): string {
-  return config.schedule.urlTemplate.replace(
-    '{icao}',
-    encodeURIComponent(icao.trim().toUpperCase())
-  );
+  return buildScheduleUrls(icao)[0] ?? '';
 }
 
 function stripHtml(html: string): string {
@@ -122,6 +146,7 @@ export function parseAirportBoard(html: string, now = new Date()): AirportMoveme
   const icao = config.schedule.airport.trim().toUpperCase();
   const nowMs = now.getTime();
   const rows: BoardRow[] = [];
+  let sawBoardTable = false;
 
   const tableRe = /<table\b([^>]*)>([\s\S]*?)<\/table>/gi;
   let tableMatch: RegExpExecArray | null;
@@ -129,6 +154,7 @@ export function parseAirportBoard(html: string, now = new Date()): AirportMoveme
     const attrs = tableMatch[1];
     const board = (attrs.match(/data-type="([^"]+)"/i) ?? [])[1];
     if (!board) continue;
+    sawBoardTable = true;
 
     const rowRe = /<tr\b[^>]*id="(Row_[^"]+)"[^>]*>([\s\S]*?)<\/tr>/gi;
     let rowMatch: RegExpExecArray | null;
@@ -168,7 +194,12 @@ export function parseAirportBoard(html: string, now = new Date()): AirportMoveme
     if (/Just a moment|Attention Required|login\.flightaware\.com/i.test(html)) {
       throw new Error('FlightAware returned a bot check or login wall');
     }
-    throw new Error('No airport board rows found — FlightAware layout may have changed');
+    // A valid board with no matching rows simply means no upcoming movements;
+    // a page with no board tables at all means the scrape target changed.
+    if (!sawBoardTable) {
+      throw new Error('No airport board tables found — FlightAware layout may have changed');
+    }
+    return [];
   }
 
   const byId = new Map<string, { board: string; movement: AirportMovement }>();
@@ -225,15 +256,37 @@ export async function pollSchedule(log?: FastifyBaseLogger): Promise<void> {
   if (!config.schedule.enabled) return;
   ensureFeed(SCHEDULE_SOURCE, SCHEDULE_LABEL, STALE_AFTER_MS);
 
+  const urls = buildScheduleUrls();
+  const failures: string[] = [];
+  let html: string | null = null;
+
+  for (const url of urls) {
+    try {
+      html = await fetchText(url, {
+        timeoutMs: config.schedule.timeoutMs,
+        attempts: 2,
+        headers: {
+          'user-agent': BROWSER_UA,
+          accept: 'text/html,application/xhtml+xml',
+          'accept-language': 'en-AU,en;q=0.9',
+        },
+      });
+      break;
+    } catch (err) {
+      let host = url;
+      try {
+        host = new URL(url).host;
+      } catch {
+        /* keep the raw template */
+      }
+      failures.push(`${host}: ${errorMessage(err)}`);
+    }
+  }
+
   try {
-    const html = await fetchText(buildScheduleUrl(), {
-      timeoutMs: config.schedule.timeoutMs,
-      headers: {
-        'user-agent': BROWSER_UA,
-        accept: 'text/html,application/xhtml+xml',
-        'accept-language': 'en-AU,en;q=0.9',
-      },
-    });
+    if (html === null) {
+      throw new Error(failures.join(' · ') || 'No FlightAware endpoint configured');
+    }
 
     const movements = parseAirportBoard(html, new Date());
     upsertMovements(movements);
@@ -244,6 +297,14 @@ export async function pollSchedule(log?: FastifyBaseLogger): Promise<void> {
       itemCount: movements.length,
       staleAfterMs: STALE_AFTER_MS,
     });
+    scheduleFailed = false;
+
+    // The published board is back; drop any ADS-B-derived rows and feed.
+    const removed = deleteAdsbMovements();
+    removeFeedHealth(MOVEMENT_FALLBACK_SOURCE);
+    if (removed > 0) {
+      log?.info({ removed }, 'Schedule recovered — removed ADS-B fallback movements');
+    }
 
     log?.info(
       {
@@ -257,6 +318,7 @@ export async function pollSchedule(log?: FastifyBaseLogger): Promise<void> {
       'Schedule poll ok'
     );
   } catch (err) {
+    scheduleFailed = true;
     const message = errorMessage(err);
     recordFeedHealth({
       source: SCHEDULE_SOURCE,

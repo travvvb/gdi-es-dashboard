@@ -5,24 +5,51 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { config } from '../config';
 import {
+  countAdsbMovements,
   ensureFeed,
+  hasRecentAdsbMovement,
   recordFeedHealth,
   syncAircraft,
+  upsertMovements,
 } from '../db';
-import type { OperatorCategory, RescueAircraft } from '../schema';
+import type {
+  AirportMovement,
+  OperatorCategory,
+  RescueAircraft,
+} from '../schema';
 import {
   angleDeltaDeg,
   haversineKm,
   initialBearingDeg,
 } from '../utils/geo';
 import { errorMessage, fetchJson } from '../utils/http';
+import {
+  hasScheduleFailed,
+  MOVEMENT_FALLBACK_LABEL,
+  MOVEMENT_FALLBACK_SOURCE,
+} from './schedule';
 
 export const ADSB_SOURCE = 'adsb';
-export const ADSB_LABEL = 'ADS-B · adsb.lol / airplanes.live';
+export const ADSB_LABEL = 'ADS-B · 3 mirrors merged';
 const STALE_AFTER_MS = Math.max(60_000, config.flight.pollSec * 4_000);
 const INBOUND_ANGLE_TOLERANCE_DEG = 35;
+/** Last-observed state per airframe, used to spot ground/air transitions. */
+const GROUND_RADIUS_KM = 6;
+const DEPARTURE_RADIUS_KM = 12;
+const DEPARTURE_ALTITUDE_FT = 500;
 
-/** Raw aircraft shape (subset) from airplanes.live / adsb.lol v2 endpoints. */
+interface SurfaceState {
+  onGround: boolean;
+  distanceKm: number;
+  callsign: string;
+  seenAt: string;
+}
+
+let surfaceStates = new Map<string, SurfaceState>();
+/** OpenSky anonymous access is rate-limited, so poll it on a slow cadence. */
+let lastOpenSkyAttemptMs = 0;
+
+/** Raw aircraft shape (subset) from the tar1090-style ADS-B v2 endpoints. */
 export interface AdsbAircraft {
   hex?: string;
   flight?: string;
@@ -50,6 +77,16 @@ export interface AdsbResponse {
   total?: number;
   message?: string;
 }
+
+/** OpenSky state vector: positional array documented at /api/states/all. */
+export interface OpenSkyResponse {
+  time?: number;
+  states?: Array<Array<unknown> | null> | null;
+}
+
+const METRES_TO_FEET = 3.28084;
+const MPS_TO_KNOTS = 1.94384;
+const MPS_TO_FPM = 196.8504;
 
 function num(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -203,8 +240,60 @@ export function parseAdsbResponse(data: AdsbResponse, seenAt = new Date()): Resc
   return out;
 }
 
+/** Convert OpenSky state vectors into the same contract as the other mirrors. */
+export function parseOpenSkyResponse(
+  data: OpenSkyResponse,
+  seenAt = new Date()
+): RescueAircraft[] {
+  const referenceSec = num(data.time) ?? seenAt.getTime() / 1_000;
+  const converted: AdsbAircraft[] = [];
+
+  for (const row of data.states ?? []) {
+    if (!Array.isArray(row)) continue;
+
+    const hex = typeof row[0] === 'string' ? row[0].trim() : '';
+    const lat = num(row[6]);
+    const lon = num(row[5]);
+    if (!hex || lat === null || lon === null) continue;
+
+    const onGround = row[8] === true;
+    const altitudeM = num(row[7]) ?? num(row[13]);
+    const velocityMps = num(row[9]);
+    const heading = num(row[10]);
+    const verticalMps = num(row[11]);
+    const squawk = typeof row[14] === 'string' ? row[14].trim() : '';
+    const positionSec = num(row[3]) ?? num(row[4]);
+    const seenPos =
+      positionSec !== null && positionSec > 0
+        ? Math.max(0, Math.round(referenceSec - positionSec))
+        : null;
+    const callsign = typeof row[1] === 'string' ? row[1].trim() : '';
+
+    converted.push({
+      hex,
+      ...(callsign ? { flight: callsign } : {}),
+      ...(onGround
+        ? { alt_baro: 'ground' }
+        : altitudeM !== null
+          ? { alt_baro: Math.round(altitudeM * METRES_TO_FEET) }
+          : {}),
+      ...(velocityMps !== null
+        ? { gs: Math.round(velocityMps * MPS_TO_KNOTS) }
+        : {}),
+      ...(heading !== null ? { track: Math.round(heading) } : {}),
+      ...(verticalMps !== null
+        ? { baro_rate: Math.round(verticalMps * MPS_TO_FPM) }
+        : {}),
+      ...(squawk ? { squawk } : {}),
+      ...(seenPos !== null ? { seen_pos: seenPos } : {}),
+    });
+  }
+
+  return parseAdsbResponse({ ac: converted }, seenAt);
+}
+
 function buildUrls(): string[] {
-  // adsb.lol / airplanes.live take a radius in nautical miles with a 250 nm cap.
+  // adsb.lol / adsb.fi take a radius in nautical miles with a 250 nm cap.
   const radiusNm = Math.min(250, Math.ceil(config.flight.radiusKm / 1.852));
   return config.flight.apiUrls.map((template) =>
     template
@@ -220,6 +309,18 @@ function sourceLabel(url: string): string {
   } catch {
     return url;
   }
+}
+
+function buildOpenSkyUrl(): string {
+  const lat = config.ykdd.lat;
+  const latDelta = (config.flight.radiusKm / 111.32) * 1.05;
+  const lonDelta =
+    (config.flight.radiusKm / (111.32 * Math.cos((lat * Math.PI) / 180))) * 1.05;
+  return config.flight.openskyUrl
+    .replace('{lamin}', (lat - latDelta).toFixed(4))
+    .replace('{lomin}', (config.ykdd.lon - lonDelta).toFixed(4))
+    .replace('{lamax}', (lat + latDelta).toFixed(4))
+    .replace('{lomax}', (config.ykdd.lon + lonDelta).toFixed(4));
 }
 
 /**
@@ -258,23 +359,114 @@ function mergeAircraft(live: RescueAircraft[]): Map<string, RescueAircraft> {
   return merged;
 }
 
+/**
+ * Best-effort observed movements at YKDD for when the FlightAware board is
+ * unavailable. An arrival is a ground transition inside 6 km of the aerodrome;
+ * a departure is an airborne, climbing transition after being seen on the
+ * ground. Both are derived from consecutive ADS-B polls, so they only appear
+ * once the aircraft has been tracked by this process.
+ */
+export function deriveMovements(
+  aircraft: RescueAircraft[],
+  now = new Date()
+): AirportMovement[] {
+  const observed: AirportMovement[] = [];
+  const nextStates = new Map<string, SurfaceState>();
+  const observedAt = now.toISOString();
+
+  for (const ac of aircraft) {
+    const onGround = ac.altitudeFt === 0;
+    const previous = surfaceStates.get(ac.icao24);
+    const ident = ac.callsign.trim().toUpperCase();
+    const usableIdent =
+      ident.length >= 3 && ident !== ac.icao24.toUpperCase() && /[A-Z]/.test(ident);
+
+    if (usableIdent) {
+      const arrived =
+        onGround &&
+        ac.distanceToYkddKm <= GROUND_RADIUS_KM &&
+        previous !== undefined &&
+        !previous.onGround;
+
+      const departed =
+        !onGround &&
+        ac.altitudeFt !== null &&
+        ac.altitudeFt > DEPARTURE_ALTITUDE_FT &&
+        ac.distanceToYkddKm <= DEPARTURE_RADIUS_KM &&
+        previous?.onGround === true;
+
+      if (arrived || departed) {
+        const direction: AirportMovement['direction'] = arrived
+          ? 'arrival'
+          : 'departure';
+        if (!hasRecentAdsbMovement(ident, direction)) {
+          observed.push({
+            id: `adsb-${ac.icao24}-${direction}-${now.getTime()}`,
+            ident,
+            direction,
+            ...(ac.aircraftType ? { aircraftType: ac.aircraftType } : {}),
+            counterpartLabel: 'OBSERVED · ADS-B',
+            scheduledAt: observedAt,
+            status: arrived ? 'arrived' : 'departed',
+            source: 'adsb',
+            updatedAt: observedAt,
+          });
+        }
+      }
+    }
+
+    nextStates.set(ac.icao24, {
+      onGround,
+      distanceKm: ac.distanceToYkddKm,
+      callsign: ident,
+      seenAt: ac.lastSeenAt,
+    });
+  }
+
+  surfaceStates = nextStates;
+  return observed;
+}
+
 export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
   ensureFeed(ADSB_SOURCE, ADSB_LABEL, STALE_AFTER_MS);
   const pollStartedAt = new Date().toISOString();
   const urls = buildUrls();
 
-  const results = await Promise.allSettled(
-    urls.map(async (url) => {
-      const data = await fetchJson<AdsbResponse>(url, {
-        timeoutMs: config.flight.timeoutMs,
-        headers: { accept: 'application/json' },
-      });
-      if (data.message && !data.ac && !data.aircraft) {
-        throw new Error(`ADS-B provider message: ${data.message}`);
-      }
-      return { url, live: parseAdsbResponse(data) };
-    })
-  );
+  const openskyDue =
+    Boolean(config.flight.openskyUrl) &&
+    Date.now() - lastOpenSkyAttemptMs >= config.flight.openskyIntervalSec * 1_000;
+
+  const fetchOpenSky = async (): Promise<RescueAircraft[]> => {
+    lastOpenSkyAttemptMs = Date.now();
+    const data = await fetchJson<OpenSkyResponse>(buildOpenSkyUrl(), {
+      timeoutMs: config.flight.timeoutMs,
+      headers: { accept: 'application/json' },
+    });
+    return parseOpenSkyResponse(data);
+  };
+
+  const [results, openSky] = await Promise.all([
+    Promise.allSettled(
+      urls.map(async (url) => {
+        const data = await fetchJson<AdsbResponse>(url, {
+          timeoutMs: config.flight.timeoutMs,
+          headers: { accept: 'application/json' },
+        });
+        if (data.message && !data.ac && !data.aircraft) {
+          throw new Error(`ADS-B provider message: ${data.message}`);
+        }
+        return { url, live: parseAdsbResponse(data) };
+      })
+    ),
+    openskyDue
+      ? fetchOpenSky()
+          .then((live) => ({ live, error: null as string | null }))
+          .catch((err) => ({
+            live: [] as RescueAircraft[],
+            error: errorMessage(err),
+          }))
+      : Promise.resolve(null),
+  ]);
 
   const all: RescueAircraft[] = [];
   const contributed: string[] = [];
@@ -289,6 +481,32 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
       failures.push(`${name}: ${errorMessage(result.reason)}`);
     }
   });
+
+  if (openSky) {
+    if (openSky.error) {
+      failures.push(`opensky: ${openSky.error}`);
+    } else {
+      all.push(...openSky.live);
+      contributed.push(`opensky:${openSky.live.length}`);
+    }
+  }
+
+  // Every fast mirror failed: try OpenSky out of cadence, but never more often
+  // than its credit budget allows (one <=25 sq° state request = 1 credit).
+  if (
+    contributed.length === 0 &&
+    openSky === null &&
+    Boolean(config.flight.openskyUrl) &&
+    Date.now() - lastOpenSkyAttemptMs >= config.flight.openskyIntervalSec * 1_000
+  ) {
+    try {
+      const live = await fetchOpenSky();
+      all.push(...live);
+      contributed.push(`opensky:${live.length}`);
+    } catch (err) {
+      failures.push(`opensky: ${errorMessage(err)}`);
+    }
+  }
 
   if (contributed.length === 0) {
     recordFeedHealth({
@@ -311,6 +529,43 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
     itemCount: merged.length,
     staleAfterMs: STALE_AFTER_MS,
   });
+
+  // FlightAware is down: derive observed arrivals/departures from the tracks
+  // we are already polling instead of leaving the movements panel empty.
+  if (
+    config.schedule.adsbFallback &&
+    (hasScheduleFailed() || !config.schedule.enabled)
+  ) {
+    try {
+      const observed = deriveMovements(merged);
+      if (observed.length > 0) upsertMovements(observed);
+      const retained = countAdsbMovements();
+      if (retained > 0) {
+        recordFeedHealth({
+          source: MOVEMENT_FALLBACK_SOURCE,
+          label: MOVEMENT_FALLBACK_LABEL,
+          ok: true,
+          itemCount: retained,
+          staleAfterMs: STALE_AFTER_MS,
+        });
+      }
+      if (observed.length > 0) {
+        log?.info(
+          {
+            observed: observed.map(
+              (m) => `${m.ident} ${m.direction} ${m.counterpartLabel}`
+            ),
+          },
+          'FlightAware unavailable — ADS-B movement fallback recorded observations'
+        );
+      }
+    } catch (err) {
+      log?.warn(
+        { err: errorMessage(err) },
+        'ADS-B movement fallback failed'
+      );
+    }
+  }
 
   log?.info(
     { count: merged.length, sources: contributed, failed: failures.length },

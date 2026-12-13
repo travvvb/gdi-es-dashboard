@@ -39,7 +39,7 @@ const TICK_MS = 5000;
 const INBOUND_ANGLE_TOLERANCE_DEG = 35;
 
 const FEEDS = [
-  { source: 'adsb', label: 'ADS-B · adsb.lol / airplanes.live', staleAfterMs: 120_000 },
+  { source: 'adsb', label: 'ADS-B · 3 mirrors merged', staleAfterMs: 120_000 },
   { source: 'emergency_wa', label: 'Emergency WA', staleAfterMs: 600_000 },
   { source: 'emergency_wa_fire_danger', label: 'Fire danger · Central Pilbara', staleAfterMs: 3_600_000 },
   { source: 'bom_warning', label: 'BoM WA warnings', staleAfterMs: 600_000 },

@@ -161,6 +161,8 @@ export interface AirportMovement {
   /** Arrival time at YKDD, or departure time from YKDD. ISO-8601 UTC. */
   scheduledAt: string;
   status: MovementStatus;
+  /** `flightaware` = published board; `adsb` = observed fallback row. */
+  source?: 'flightaware' | 'adsb';
   url?: string;
   updatedAt: string;
 }

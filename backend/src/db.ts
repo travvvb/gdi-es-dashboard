@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS movements (
   counterpart_label TEXT NOT NULL DEFAULT '',
   scheduled_at      TEXT NOT NULL,
   status            TEXT NOT NULL,
+  source            TEXT,
   url               TEXT,
   updated_at        TEXT NOT NULL
 );
@@ -211,6 +212,7 @@ export function initDb(): void {
   database.exec(SCHEMA_SQL);
   migrateForecastColumns(database);
   migrateFireDangerColumns(database);
+  migrateMovementColumns(database);
   purgeRetiredSources();
 }
 
@@ -224,6 +226,19 @@ function migrateForecastColumns(db: Database.Database): void {
   }>;
   if (!columns.some((column) => column.name === 'current_json')) {
     db.exec('ALTER TABLE weather_forecast ADD COLUMN current_json TEXT');
+  }
+}
+
+/**
+ * Additive migration for volumes created before movements recorded their
+ * source (FlightAware board vs ADS-B observed fallback).
+ */
+function migrateMovementColumns(db: Database.Database): void {
+  const columns = db.prepare('PRAGMA table_info(movements)').all() as Array<{
+    name: string;
+  }>;
+  if (!columns.some((column) => column.name === 'source')) {
+    db.exec('ALTER TABLE movements ADD COLUMN source TEXT');
   }
 }
 
@@ -783,6 +798,7 @@ interface MovementRow {
   counterpart_label: string;
   scheduled_at: string;
   status: AirportMovement['status'];
+  source: AirportMovement['source'] | null;
   url: string | null;
   updated_at: string;
 }
@@ -797,6 +813,7 @@ function mapMovement(row: MovementRow): AirportMovement {
     counterpartLabel: row.counterpart_label,
     scheduledAt: row.scheduled_at,
     status: row.status,
+    ...(row.source ? { source: row.source } : {}),
     ...(row.url ? { url: row.url } : {}),
     updatedAt: row.updated_at,
   };
@@ -805,10 +822,10 @@ function mapMovement(row: MovementRow): AirportMovement {
 const UPSERT_MOVEMENT_SQL = `
 INSERT INTO movements (
   id, ident, direction, aircraft_type, counterpart_icao, counterpart_label,
-  scheduled_at, status, url, updated_at
+  scheduled_at, status, source, url, updated_at
 ) VALUES (
   @id, @ident, @direction, @aircraftType, @counterpartIcao, @counterpartLabel,
-  @scheduledAt, @status, @url, @updatedAt
+  @scheduledAt, @status, @source, @url, @updatedAt
 )
 ON CONFLICT(id) DO UPDATE SET
   ident             = excluded.ident,
@@ -818,6 +835,7 @@ ON CONFLICT(id) DO UPDATE SET
   counterpart_label = excluded.counterpart_label,
   scheduled_at      = excluded.scheduled_at,
   status            = excluded.status,
+  source            = excluded.source,
   url               = excluded.url,
   updated_at        = excluded.updated_at
 `;
@@ -837,6 +855,7 @@ export function upsertMovements(items: AirportMovement[]): number {
         counterpartLabel: m.counterpartLabel,
         scheduledAt: m.scheduledAt,
         status: m.status,
+        source: m.source ?? null,
         url: m.url ?? null,
         updatedAt: m.updatedAt,
       });
@@ -845,6 +864,40 @@ export function upsertMovements(items: AirportMovement[]): number {
   run(items);
   notifyChange();
   return items.length;
+}
+
+/** Remove ADS-B-derived fallback rows once the published board is healthy. */
+export function deleteAdsbMovements(): number {
+  const result = stmt("DELETE FROM movements WHERE source = 'adsb'").run();
+  if (result.changes > 0) notifyChange();
+  return result.changes;
+}
+
+/** How many ADS-B-derived movements are currently retained. */
+export function countAdsbMovements(): number {
+  const row = stmt(
+    "SELECT COUNT(*) AS n FROM movements WHERE source = 'adsb' AND scheduled_at >= ?"
+  ).get(new Date(Date.now() - 12 * 3_600_000).toISOString()) as { n: number };
+  return row.n;
+}
+
+/**
+ * True when the same airframe already has an observed movement of this
+ * direction inside the look-back window. Prevents a process restart from
+ * re-reporting an aircraft that is still sitting on the apron.
+ */
+export function hasRecentAdsbMovement(
+  ident: string,
+  direction: AirportMovement['direction'],
+  windowMinutes = 180
+): boolean {
+  const from = new Date(Date.now() - windowMinutes * 60_000).toISOString();
+  const row = stmt(
+    `SELECT 1 AS hit FROM movements
+     WHERE ident = ? AND direction = ? AND source = 'adsb' AND scheduled_at >= ?
+     LIMIT 1`
+  ).get(ident, direction, from) as { hit: number } | undefined;
+  return row !== undefined;
 }
 
 /**
@@ -916,6 +969,12 @@ export function ensureFeed(source: string, label: string, staleAfterMs: number):
      VALUES (?, ?, 'ok', 0, ?, ?)
      ON CONFLICT(source) DO UPDATE SET label = excluded.label, stale_after_ms = excluded.stale_after_ms`
   ).run(source, label, staleAfterMs, new Date().toISOString());
+}
+
+/** Drop a transient feed row (used when the ADS-B movement fallback ends). */
+export function removeFeedHealth(source: string): void {
+  const result = stmt('DELETE FROM feed_health WHERE source = ?').run(source);
+  if (result.changes > 0) notifyChange();
 }
 
 interface FeedHealthRow {
@@ -1015,8 +1074,10 @@ export function getState(): DashboardState {
 
   // Attach the scheduled FlightAware route to a live track when the callsign
   // matches the movement ident, so the map can show PER → YKDD / YKDD → PER.
+  // ADS-B-derived rows have no counterpart, so they never supply a route.
   const routesByIdent = new Map<string, AircraftRoute>();
   for (const movement of movements) {
+    if (movement.source === 'adsb') continue;
     const key = normaliseIdent(movement.ident);
     if (!routesByIdent.has(key)) routesByIdent.set(key, movementRoute(movement));
   }

@@ -74,8 +74,8 @@ export const config = {
     timeoutMs: envNumber('FLIGHT_API_TIMEOUT_MS', 12000),
     /**
      * Keyless ADS-B mirrors, polled concurrently and merged by ICAO address.
-     * adsb.lol is the reliable primary; airplanes.live is retained as a
-     * failover for deployments where it is reachable without an API key.
+     * adsb.lol and adsb.fi are independent tar1090-style feeds. OpenSky is
+     * polled on a slower cadence because anonymous access is rate-limited.
      */
     apiUrls: [
       envString(
@@ -84,9 +84,15 @@ export const config = {
       ),
       envString(
         'FLIGHT_API_FALLBACK_URL',
-        'https://api.airplanes.live/v2/point/{lat}/{lon}/{radiusNm}'
+        'https://opendata.adsb.fi/api/v2/lat/{lat}/lon/{lon}/dist/{radiusNm}'
       ),
     ].filter(Boolean),
+    /** Independent fallback with a different response shape and rate limit. */
+    openskyUrl: envString(
+      'FLIGHT_OPENSKY_URL',
+      'https://opensky-network.org/api/states/all?lamin={lamin}&lomin={lomin}&lamax={lamax}&lomax={lomax}'
+    ),
+    openskyIntervalSec: envNumber('FLIGHT_OPENSKY_SEC', 300),
   },
 
   emergency: {
@@ -161,13 +167,33 @@ export const config = {
       'https://aviationweather.gov/api/data/metar?ids={ids}&format=json&hours=2'
     ),
     /**
-     * Per-station raw METAR fallback. The public VATSIM mirror carries the
-     * Australian ADACS reports (including YKDD) that aviationweather.gov omits.
+     * Per-station raw METAR fallbacks, tried in order. The public VATSIM mirror
+     * carries the Australian ADACS reports (including YKDD) that
+     * aviationweather.gov omits; the AWC single-station endpoint and the NOAA
+     * text archive are independent fallbacks for the larger Pilbara fields.
      */
-    fallbackUrlTemplate: envString(
-      'WEATHER_FALLBACK_URL',
-      'https://metar.vatsim.net/{id}'
+    fallbackUrlTemplates: [
+      envString('WEATHER_FALLBACK_URL', 'https://metar.vatsim.net/{id}'),
+      envString(
+        'WEATHER_FALLBACK_URL_2',
+        'https://aviationweather.gov/api/data/metar?ids={id}&format=raw&hours=2'
+      ),
+      envString(
+        'WEATHER_FALLBACK_URL_3',
+        'https://tgftp.nws.noaa.gov/data/observations/metar/stations/{id}.TXT'
+      ),
+      envString('WEATHER_FALLBACK_URL_4', 'https://metar.vatsim.net/metar.php?id={id}'),
+    ].filter(Boolean),
+    /**
+     * BoM publishes the same ADACS METARs (including YKDD) as a Western
+     * Australia HTML board. It is a second batch source independent of both
+     * aviationweather.gov and VATSIM, so one blocked host cannot blank the HUD.
+     */
+    bomUrl: envString(
+      'WEATHER_BOM_URL',
+      'https://www.bom.gov.au/aviation/php/process.php'
     ),
+    bomState: envString('WEATHER_BOM_STATE', 'Western-Australia'),
     timeoutMs: envNumber('WEATHER_FETCH_TIMEOUT_MS', 15000),
   },
 
@@ -189,7 +215,9 @@ export const config = {
   /**
    * Scheduled IFR movements at YKDD. The only keyless source with upcoming
    * arrivals/departures for this private aerodrome is the public FlightAware
-   * airport board, so this is a best-effort HTML scrape.
+   * airport board, so this is a best-effort HTML scrape. When the board is
+   * unavailable (Cloudflare 503, layout change) the ADS-B worker derives
+   * observed movements from ground/air transitions at YKDD instead.
    */
   schedule: {
     enabled: envBool('SCHEDULE_ENABLED', true),
@@ -200,6 +228,13 @@ export const config = {
       'FLIGHTAWARE_AIRPORT_URL',
       'https://www.flightaware.com/live/airport/{icao}'
     ),
+    /** Alternate host, tried when the primary board returns an error. */
+    fallbackUrlTemplate: envString(
+      'FLIGHTAWARE_AIRPORT_FALLBACK_URL',
+      'https://flightaware.com/live/airport/{icao}'
+    ),
+    /** Derive observed movements from ADS-B while FlightAware is unavailable. */
+    adsbFallback: envBool('SCHEDULE_ADSB_FALLBACK', true),
     timeoutMs: envNumber('SCHEDULE_FETCH_TIMEOUT_MS', 20000),
   },
 } as const;

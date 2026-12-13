@@ -1,4 +1,4 @@
-/** Small fetch wrappers with timeouts, user-agent and readable errors. */
+/** Small fetch wrappers with timeouts, user-agent, retries and readable errors. */
 
 const DEFAULT_UA =
   'GudaiDarriOps/1.0 (+self-hosted situational awareness; contact: ops@localhost)';
@@ -6,6 +6,23 @@ const DEFAULT_UA =
 export interface FetchOptions {
   timeoutMs?: number;
   headers?: Record<string, string>;
+  /** Total attempts, including the first. Default 2. */
+  attempts?: number;
+  /** Base backoff between attempts, milliseconds. Default 700. */
+  retryDelayMs?: number;
+  /** Defaults to GET. */
+  method?: 'GET' | 'POST';
+  body?: string;
+}
+
+export class HttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'HttpError';
+    this.status = status;
+  }
 }
 
 function describeUrl(url: string): string {
@@ -17,7 +34,25 @@ function describeUrl(url: string): string {
   }
 }
 
-export async function fetchText(url: string, options: FetchOptions = {}): Promise<string> {
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Retry transient upstream failures only: throttling, 5xx, network, timeout. */
+function isRetryable(err: unknown): boolean {
+  if (err instanceof HttpError) {
+    return err.status === 429 || err.status === 408 || err.status >= 500;
+  }
+  if (err instanceof Error) {
+    if (err.name === 'AbortError') return true;
+    return /fetch failed|network|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up/i.test(
+      err.message
+    );
+  }
+  return false;
+}
+
+async function fetchTextOnce(url: string, options: FetchOptions): Promise<string> {
   const controller = new AbortController();
   const timeout = setTimeout(
     () => controller.abort(),
@@ -26,6 +61,8 @@ export async function fetchText(url: string, options: FetchOptions = {}): Promis
   try {
     const res = await fetch(url, {
       redirect: 'follow',
+      method: options.method ?? 'GET',
+      ...(options.body !== undefined ? { body: options.body } : {}),
       signal: controller.signal,
       headers: {
         'user-agent': DEFAULT_UA,
@@ -35,7 +72,10 @@ export async function fetchText(url: string, options: FetchOptions = {}): Promis
       },
     });
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status} ${res.statusText} from ${describeUrl(url)}`);
+      throw new HttpError(
+        res.status,
+        `HTTP ${res.status} ${res.statusText} from ${describeUrl(url)}`
+      );
     }
     return await res.text();
   } catch (err) {
@@ -46,6 +86,23 @@ export async function fetchText(url: string, options: FetchOptions = {}): Promis
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function fetchText(url: string, options: FetchOptions = {}): Promise<string> {
+  const attempts = Math.max(1, options.attempts ?? 2);
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await fetchTextOnce(url, options);
+    } catch (err) {
+      lastError = err;
+      if (attempt >= attempts || !isRetryable(err)) break;
+      await sleep((options.retryDelayMs ?? 700) * attempt);
+    }
+  }
+
+  throw lastError;
 }
 
 export async function fetchJson<T>(url: string, options: FetchOptions = {}): Promise<T> {

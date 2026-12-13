@@ -36,6 +36,7 @@ export function MovementsPanel({ movements, windowHours }: MovementsPanelProps) 
   const sorted = [...movements].sort(
     (a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime()
   );
+  const hasObserved = sorted.some((m) => m.source === 'adsb');
 
   const arrivals = sorted.filter((m) => m.direction === 'arrival').length;
   const departures = sorted.filter((m) => m.direction === 'departure').length;
@@ -48,7 +49,9 @@ export function MovementsPanel({ movements, windowHours }: MovementsPanelProps) 
     <section className="panel-block movements-panel">
       <div className="panel-heading">
         <div>
-          <span className="panel-kicker">YKDD // FLIGHTAWARE</span>
+          <span className="panel-kicker">
+            YKDD // {hasObserved ? 'FLIGHTAWARE + ADS-B' : 'FLIGHTAWARE'}
+          </span>
           <h2>SCHEDULED MOVEMENTS</h2>
         </div>
         <div className="panel-stats">
@@ -65,8 +68,12 @@ export function MovementsPanel({ movements, windowHours }: MovementsPanelProps) 
           </div>
         ) : (
           sorted.map((movement) => {
-            const route =
-              movement.direction === 'arrival'
+            const observed = movement.source === 'adsb';
+            const route = observed
+              ? movement.direction === 'arrival'
+                ? 'UNKNOWN → YKDD'
+                : 'YKDD → UNKNOWN'
+              : movement.direction === 'arrival'
                 ? `${airportCode(movement)} → YKDD`
                 : `YKDD → ${airportCode(movement)}`;
             const time = fmtTime(new Date(movement.scheduledAt), 'Australia/Perth');
@@ -75,6 +82,7 @@ export function MovementsPanel({ movements, windowHours }: MovementsPanelProps) 
               `${movement.counterpartLabel} · ${movement.aircraftType ?? 'TYPE UNKNOWN'}`,
               `${time} AWST (${movement.scheduledAt})`,
               STATUS_LABEL[movement.status],
+              observed ? 'OBSERVED VIA ADS-B' : 'FLIGHTAWARE SCHEDULE',
             ].join('\n');
 
             const body = (
@@ -89,11 +97,16 @@ export function MovementsPanel({ movements, windowHours }: MovementsPanelProps) 
                   <div className="mv-title">
                     <span className="mv-ident">{movement.ident}</span>
                     <span className="mv-type">{movement.aircraftType ?? '—'}</span>
+                    {movement.source === 'adsb' ? (
+                      <span className="mv-source">ADS-B</span>
+                    ) : null}
                   </div>
                   <div className="mv-route">{route}</div>
                 </div>
                 <div className="mv-right">
-                  <span className="mv-count">{countdown(movement.scheduledAt, now)}</span>
+                  <span className="mv-count">
+                    {observed ? 'OBSERVED' : countdown(movement.scheduledAt, now)}
+                  </span>
                   <span className={`mv-status st-${movement.status}`}>
                     {STATUS_LABEL[movement.status]}
                   </span>
@@ -124,7 +137,7 @@ export function MovementsPanel({ movements, windowHours }: MovementsPanelProps) 
       </div>
 
       <div className="movement-note">
-        NEXT {windowHours} H · SCHEDULE ONLY
+        NEXT {windowHours} H · {hasObserved ? 'SCHEDULE + ADS-B OBSERVED' : 'SCHEDULE ONLY'}
         {lastUpdated ? ` · UPD ${timeAgo(lastUpdated, now)}` : ''}
       </div>
     </section>
