@@ -1,30 +1,134 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AboutPanel } from './components/AboutPanel';
 import { AircraftPanel } from './components/AircraftPanel';
 import { HealthFooter } from './components/HealthFooter';
 import { IncidentFeed } from './components/IncidentFeed';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { MovementsPanel } from './components/MovementsPanel';
+import { NearbyAlert } from './components/NearbyAlert';
+import type { NearbyIncident } from './components/NearbyAlert';
 import { TacticalMap } from './components/TacticalMap';
 import { TopHud } from './components/TopHud';
 import { useOpsStream } from './hooks/useOpsStream';
-import { AIRSTRIPS, geometryAnchor, PLACES, WEATHER_STATIONS } from './lib/geo';
+import {
+  AIRSTRIPS,
+  ALERT_RADIUS_KM,
+  distanceToGeometryKm,
+  geometryAnchor,
+  PLACES,
+  WEATHER_STATIONS,
+} from './lib/geo';
+import type { HotspotCluster } from './lib/hotspots';
 import type { EntityRef, FlyTarget, LayerState } from './types';
+
+/** Three short tones; created lazily after a user gesture unlocks audio. */
+function playAlertTone(ctx: AudioContext): void {
+  const start = ctx.currentTime;
+  const tones = [660, 660, 880];
+  tones.forEach((frequency, index) => {
+    const at = start + index * 0.22;
+    const oscillator = ctx.createOscillator();
+    const gain = ctx.createGain();
+    oscillator.type = 'sine';
+    oscillator.frequency.value = frequency;
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(0.16, at + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.18);
+    oscillator.connect(gain);
+    gain.connect(ctx.destination);
+    oscillator.start(at);
+    oscillator.stop(at + 0.2);
+  });
+}
 
 export default function App() {
   const { state, connected, error } = useOpsStream();
   const [selection, setSelection] = useState<EntityRef | null>(null);
   const [flyTarget, setFlyTarget] = useState<FlyTarget | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [hotspots, setHotspots] = useState<HotspotCluster[]>([]);
+  const [soundOn, setSoundOn] = useState(false);
+  const [dismissedAlert, setDismissedAlert] = useState<string | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const lastAlertRef = useRef('');
   const [layers, setLayers] = useState<LayerState>({
     satellite: false,
     rings: true,
     warnings: true,
     roads: true,
+    railways: true,
     hotspots: true,
     places: true,
     mines: true,
     airstrips: true,
     traffic: 'all',
   });
+
+  /* Refresh the whole view hourly so a wall display never drifts. */
+  useEffect(() => {
+    const timer = window.setInterval(() => window.location.reload(), 3_600_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const toggleSound = useCallback(() => {
+    setSoundOn((current) => {
+      if (current) return false;
+      const Ctor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (Ctor) {
+        const ctx = audioCtxRef.current ?? new Ctor();
+        audioCtxRef.current = ctx;
+        void ctx.resume();
+      }
+      return true;
+    });
+  }, []);
+
+  const nearbyIncidents = useMemo<NearbyIncident[]>(() => {
+    if (!state) return [];
+    return state.incidents
+      .filter((incident) => incident.source === 'emergency_wa')
+      .map((incident) => ({
+        incident,
+        km: distanceToGeometryKm(incident.geometry),
+      }))
+      .filter(
+        (entry): entry is NearbyIncident =>
+          entry.km !== null && entry.km <= ALERT_RADIUS_KM
+      )
+      .sort((a, b) => a.km - b.km);
+  }, [state]);
+
+  const nearbyHotspots = useMemo(
+    () => hotspots.filter((hotspot) => hotspot.km <= ALERT_RADIUS_KM),
+    [hotspots]
+  );
+
+  const alertSignature = useMemo(
+    () =>
+      [
+        ...nearbyIncidents.map(
+          ({ incident }) => `i:${incident.id}:${incident.severity}`
+        ),
+        ...nearbyHotspots.map(
+          (hotspot) => `h:${hotspot.lat.toFixed(2)}:${hotspot.lon.toFixed(2)}`
+        ),
+      ].join('|'),
+    [nearbyIncidents, nearbyHotspots]
+  );
+
+  useEffect(() => {
+    if (!alertSignature) {
+      lastAlertRef.current = '';
+      return;
+    }
+    const ctx = audioCtxRef.current;
+    if (!soundOn || !ctx || alertSignature === lastAlertRef.current) return;
+    lastAlertRef.current = alertSignature;
+    playAlertTone(ctx);
+  }, [alertSignature, soundOn]);
 
   const patchLayers = useCallback((patch: Partial<LayerState>) => {
     setLayers((current) => ({ ...current, ...patch }));
@@ -87,7 +191,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <TopHud state={state} connected={connected} />
+      <TopHud state={state} connected={connected} onOpenAbout={() => setAboutOpen(true)} />
 
       <div className="workspace">
         <aside className="left-panel">
@@ -116,7 +220,19 @@ export default function App() {
             onSelect={focusEntity}
             onClearSelection={() => setSelection(null)}
             onLayersChange={patchLayers}
+            onHotspots={setHotspots}
           />
+
+          {alertSignature && alertSignature !== dismissedAlert && (
+            <NearbyAlert
+              incidents={nearbyIncidents}
+              hotspots={nearbyHotspots}
+              soundOn={soundOn}
+              onToggleSound={toggleSound}
+              onSelectIncident={(id) => focusEntity({ kind: 'incident', id })}
+              onDismiss={() => setDismissedAlert(alertSignature)}
+            />
+          )}
 
           {!state && (
             <div className="boot-overlay">
@@ -143,6 +259,8 @@ export default function App() {
         generatedAt={state?.generatedAt ?? null}
         error={error}
       />
+
+      <AboutPanel open={aboutOpen} onClose={() => setAboutOpen(false)} />
     </div>
   );
 }

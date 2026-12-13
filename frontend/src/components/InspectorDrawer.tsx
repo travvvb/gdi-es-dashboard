@@ -81,6 +81,17 @@ function AircraftDetail({ aircraft, now }: { aircraft: RescueAircraft; now: numb
 
       <Rows
         rows={[
+          ...(aircraft.route
+            ? [['ROUTE', aircraft.route.label] as [string, string]]
+            : []),
+          ...(aircraft.route
+            ? [[
+                'SCHEDULED',
+                aircraft.route.direction === 'departure'
+                  ? `DEPARTURE · ${aircraft.route.counterpartLabel}`
+                  : `ARRIVAL · ${aircraft.route.counterpartLabel}`,
+              ] as [string, string]]
+            : []),
           ['ALTITUDE', fmtAlt(aircraft.altitudeFt)],
           ['GROUND SPEED', fmtKt(aircraft.groundSpeedKt)],
           ['VERTICAL RATE', `${trendGlyph(aircraft.verticalRateFpm)} ${fmtFpm(aircraft.verticalRateFpm)}`],

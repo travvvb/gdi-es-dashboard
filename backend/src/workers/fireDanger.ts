@@ -47,11 +47,24 @@ function parseBehaviourIndex(value: unknown): number | null {
   return null;
 }
 
-/** AWST calendar date (YYYY-MM-DD) the day-0 rating applies to. */
-function forecastDate(issuedAt: string): string {
+/** AWST calendar date (YYYY-MM-DD) the day-`offset` rating applies to. */
+function forecastDate(issuedAt: string, offsetDays = 0): string {
   const issued = new Date(issuedAt);
-  if (Number.isNaN(issued.getTime())) return new Date().toISOString().slice(0, 10);
-  return new Date(issued.getTime() + AWST_OFFSET_MS).toISOString().slice(0, 10);
+  const base = Number.isNaN(issued.getTime()) ? Date.now() : issued.getTime();
+  return new Date(base + AWST_OFFSET_MS + offsetDays * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
+interface ParsedDay {
+  rating: string;
+  behaviourIndex: number | null;
+}
+
+function parseDay(day: RawForecastDay | undefined): ParsedDay | null {
+  const rating = (day?.fireDanger ?? '').trim();
+  if (!rating) return null;
+  return { rating, behaviourIndex: parseBehaviourIndex(day?.behaviourIndex) };
 }
 
 /**
@@ -72,9 +85,9 @@ export function parseFireDanger(data: unknown): FireDangerRating | null {
 
   if (!area) return null;
 
-  const day0 = area.forecasts?.['0'];
-  const rating = (day0?.fireDanger ?? '').trim();
-  if (!rating) return null;
+  const day0 = parseDay(area.forecasts?.['0']);
+  if (!day0) return null;
+  const day1 = parseDay(area.forecasts?.['1']);
 
   const issuedAt = area.issueDateTime
     ? new Date(area.issueDateTime).toISOString()
@@ -83,10 +96,17 @@ export function parseFireDanger(data: unknown): FireDangerRating | null {
   return {
     area: area.area ?? wanted,
     areaName: area.description ?? config.fireDanger.areaName,
-    rating,
-    behaviourIndex: parseBehaviourIndex(day0?.behaviourIndex),
+    rating: day0.rating,
+    behaviourIndex: day0.behaviourIndex,
     issuedAt,
     forecastFor: forecastDate(issuedAt),
+    tomorrow: day1
+      ? {
+          rating: day1.rating,
+          behaviourIndex: day1.behaviourIndex,
+          forecastFor: forecastDate(issuedAt, 1),
+        }
+      : null,
     source: 'Emergency WA',
   };
 }
@@ -121,6 +141,7 @@ export async function pollFireDanger(log?: FastifyBaseLogger): Promise<void> {
         rating: rating.rating,
         behaviourIndex: rating.behaviourIndex,
         forecastFor: rating.forecastFor,
+        tomorrow: rating.tomorrow,
       },
       'Fire danger poll ok'
     );

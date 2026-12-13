@@ -11,6 +11,7 @@ import path from 'node:path';
 import { config } from './config';
 import { distanceToGeometryKm } from './utils/geo';
 import type {
+  AircraftRoute,
   AircraftTrackPoint,
   AirportMovement,
   DashboardState,
@@ -121,6 +122,9 @@ CREATE TABLE IF NOT EXISTS fire_danger (
   behaviour_index INTEGER,
   issued_at       TEXT NOT NULL,
   forecast_for    TEXT NOT NULL,
+  tomorrow_rating TEXT,
+  tomorrow_behaviour_index INTEGER,
+  tomorrow_forecast_for    TEXT,
   source          TEXT NOT NULL,
   updated_at      TEXT NOT NULL
 );
@@ -206,6 +210,7 @@ export function initDb(): void {
   database.pragma('busy_timeout = 5000');
   database.exec(SCHEMA_SQL);
   migrateForecastColumns(database);
+  migrateFireDangerColumns(database);
   purgeRetiredSources();
 }
 
@@ -219,6 +224,26 @@ function migrateForecastColumns(db: Database.Database): void {
   }>;
   if (!columns.some((column) => column.name === 'current_json')) {
     db.exec('ALTER TABLE weather_forecast ADD COLUMN current_json TEXT');
+  }
+}
+
+/**
+ * Additive migration for volumes created before tomorrow's fire danger was
+ * part of the contract.
+ */
+function migrateFireDangerColumns(db: Database.Database): void {
+  const columns = db.prepare('PRAGMA table_info(fire_danger)').all() as Array<{
+    name: string;
+  }>;
+  const existing = new Set(columns.map((column) => column.name));
+  if (!existing.has('tomorrow_rating')) {
+    db.exec('ALTER TABLE fire_danger ADD COLUMN tomorrow_rating TEXT');
+  }
+  if (!existing.has('tomorrow_behaviour_index')) {
+    db.exec('ALTER TABLE fire_danger ADD COLUMN tomorrow_behaviour_index INTEGER');
+  }
+  if (!existing.has('tomorrow_forecast_for')) {
+    db.exec('ALTER TABLE fire_danger ADD COLUMN tomorrow_forecast_for TEXT');
   }
 }
 
@@ -674,26 +699,34 @@ interface FireDangerRow {
   behaviour_index: number | null;
   issued_at: string;
   forecast_for: string;
+  tomorrow_rating: string | null;
+  tomorrow_behaviour_index: number | null;
+  tomorrow_forecast_for: string | null;
   source: string;
 }
 
 const UPSERT_FIRE_DANGER_SQL = `
 INSERT INTO fire_danger (
   id, area, area_name, rating, behaviour_index, issued_at, forecast_for,
+  tomorrow_rating, tomorrow_behaviour_index, tomorrow_forecast_for,
   source, updated_at
 ) VALUES (
   1, @area, @areaName, @rating, @behaviourIndex, @issuedAt, @forecastFor,
+  @tomorrowRating, @tomorrowBehaviourIndex, @tomorrowForecastFor,
   @source, @now
 )
 ON CONFLICT(id) DO UPDATE SET
-  area            = excluded.area,
-  area_name       = excluded.area_name,
-  rating          = excluded.rating,
-  behaviour_index = excluded.behaviour_index,
-  issued_at       = excluded.issued_at,
-  forecast_for    = excluded.forecast_for,
-  source          = excluded.source,
-  updated_at      = excluded.updated_at
+  area                      = excluded.area,
+  area_name                 = excluded.area_name,
+  rating                    = excluded.rating,
+  behaviour_index           = excluded.behaviour_index,
+  issued_at                 = excluded.issued_at,
+  forecast_for              = excluded.forecast_for,
+  tomorrow_rating           = excluded.tomorrow_rating,
+  tomorrow_behaviour_index  = excluded.tomorrow_behaviour_index,
+  tomorrow_forecast_for     = excluded.tomorrow_forecast_for,
+  source                    = excluded.source,
+  updated_at                = excluded.updated_at
 `;
 
 export function upsertFireDanger(rating: FireDangerRating): void {
@@ -704,6 +737,9 @@ export function upsertFireDanger(rating: FireDangerRating): void {
     behaviourIndex: rating.behaviourIndex,
     issuedAt: rating.issuedAt,
     forecastFor: rating.forecastFor,
+    tomorrowRating: rating.tomorrow?.rating ?? null,
+    tomorrowBehaviourIndex: rating.tomorrow?.behaviourIndex ?? null,
+    tomorrowForecastFor: rating.tomorrow?.forecastFor ?? null,
     source: rating.source,
     now: new Date().toISOString(),
   });
@@ -712,7 +748,8 @@ export function upsertFireDanger(rating: FireDangerRating): void {
 
 export function getFireDanger(): FireDangerRating | null {
   const row = stmt(
-    `SELECT area, area_name, rating, behaviour_index, issued_at, forecast_for, source
+    `SELECT area, area_name, rating, behaviour_index, issued_at, forecast_for,
+            tomorrow_rating, tomorrow_behaviour_index, tomorrow_forecast_for, source
      FROM fire_danger WHERE id = 1`
   ).get() as FireDangerRow | undefined;
   if (!row) return null;
@@ -723,6 +760,14 @@ export function getFireDanger(): FireDangerRating | null {
     behaviourIndex: row.behaviour_index,
     issuedAt: row.issued_at,
     forecastFor: row.forecast_for,
+    tomorrow:
+      row.tomorrow_rating && row.tomorrow_forecast_for
+        ? {
+            rating: row.tomorrow_rating,
+            behaviourIndex: row.tomorrow_behaviour_index,
+            forecastFor: row.tomorrow_forecast_for,
+          }
+        : null,
     source: row.source,
   };
 }
@@ -910,6 +955,26 @@ export function getFeedHealth(): FeedHealth[] {
 
 /* --------------------------------- State ---------------------------------- */
 
+function normaliseIdent(value: string): string {
+  return value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function movementAirportCode(movement: AirportMovement): string {
+  if (movement.counterpartIcao) return movement.counterpartIcao;
+  const labelCode = movement.counterpartLabel.match(/\(([A-Z0-9]{3,4})\)/)?.[1];
+  return labelCode ?? movement.counterpartLabel;
+}
+
+function movementRoute(movement: AirportMovement): AircraftRoute {
+  const code = movementAirportCode(movement);
+  return {
+    direction: movement.direction,
+    ...(movement.counterpartIcao ? { counterpartIcao: movement.counterpartIcao } : {}),
+    counterpartLabel: movement.counterpartLabel,
+    label: movement.direction === 'arrival' ? `${code} → YKDD` : `YKDD → ${code}`,
+  };
+}
+
 export function getState(): DashboardState {
   const incidents = (
     stmt('SELECT * FROM incidents ORDER BY issued_at DESC LIMIT 250').all() as IncidentRow[]
@@ -946,6 +1011,20 @@ export function getState(): DashboardState {
     .map((row) => mapAircraft(row, trails.get(row.icao24) ?? []))
     .filter((ac) => ac.distanceToYkddKm <= config.flight.radiusKm);
 
+  const movements = getUpcomingMovements(config.schedule.windowHours);
+
+  // Attach the scheduled FlightAware route to a live track when the callsign
+  // matches the movement ident, so the map can show PER → YKDD / YKDD → PER.
+  const routesByIdent = new Map<string, AircraftRoute>();
+  for (const movement of movements) {
+    const key = normaliseIdent(movement.ident);
+    if (!routesByIdent.has(key)) routesByIdent.set(key, movementRoute(movement));
+  }
+  for (const ac of aircraft) {
+    const route = routesByIdent.get(normaliseIdent(ac.callsign));
+    if (route) ac.route = route;
+  }
+
   const weather = (
     stmt('SELECT * FROM weather').all() as WeatherRow[]
   )
@@ -966,7 +1045,7 @@ export function getState(): DashboardState {
     mockMode: config.mockMode,
     incidents,
     aircraft,
-    movements: getUpcomingMovements(config.schedule.windowHours),
+    movements,
     movementWindowHours: config.schedule.windowHours,
     weather,
     forecast: getForecast(),

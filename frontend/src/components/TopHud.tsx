@@ -15,6 +15,7 @@ import type { DashboardState } from '../types';
 interface TopHudProps {
   state: DashboardState | null;
   connected: boolean;
+  onOpenAbout: () => void;
 }
 
 /** Very short condition token so three forecast days fit in the HUD strip. */
@@ -51,7 +52,7 @@ function Counter({
   );
 }
 
-export function TopHud({ state, connected }: TopHudProps) {
+export function TopHud({ state, connected, onOpenAbout }: TopHudProps) {
   const now = useNow(1000);
   const date = new Date(now);
   // Prefer the on-aerodrome METAR; otherwise use the first in-scope station.
@@ -71,6 +72,7 @@ export function TopHud({ state, connected }: TopHudProps) {
 
   const fireDanger = state?.fireDanger ?? null;
   const fireColor = fireDangerColor(fireDanger?.rating);
+  const tomorrowColor = fireDangerColor(fireDanger?.tomorrow?.rating);
   const forecast = state?.forecast ?? null;
   const current = forecast?.current ?? null;
 
@@ -93,6 +95,9 @@ export function TopHud({ state, connected }: TopHudProps) {
             EAST PILBARA · WESTERN AUSTRALIA · 100 KM TACTICAL SCOPE
           </div>
         </div>
+        <button type="button" className="hud-about" onClick={onOpenAbout}>
+          ABOUT
+        </button>
       </div>
 
       <div className="hud-clocks">
@@ -200,6 +205,17 @@ export function TopHud({ state, connected }: TopHudProps) {
             ? `${fireDanger.areaName.toUpperCase()} · BI ${fireDanger.behaviourIndex ?? '—'}`
             : 'CENTRAL PILBARA'}
         </span>
+        {fireDanger?.tomorrow && (
+          <span
+            className="fire-tomorrow"
+            title={`Tomorrow · ${fireDanger.tomorrow.forecastFor} · behaviour index ${fireDanger.tomorrow.behaviourIndex ?? '—'}`}
+          >
+            TMR{' '}
+            <b style={{ color: tomorrowColor }}>
+              {fireDanger.tomorrow.rating.toUpperCase()}
+            </b>
+          </span>
+        )}
       </div>
 
       <div className="hud-counters">

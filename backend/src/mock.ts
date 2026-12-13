@@ -205,6 +205,12 @@ const FOKKER_BASE: SimAircraft['base'] = {
   aircraftType: 'Fokker 100',
   operatorCategory: 'commercial_fifo',
   isPriorityRescue: false,
+  route: {
+    direction: 'departure',
+    counterpartIcao: 'YPPH',
+    counterpartLabel: 'Perth Intl (PER)',
+    label: 'YKDD → PER',
+  },
 };
 
 const STALE_BASE: SimAircraft['base'] = {
@@ -214,6 +220,12 @@ const STALE_BASE: SimAircraft['base'] = {
   aircraftType: 'Fokker 100',
   operatorCategory: 'commercial_fifo',
   isPriorityRescue: false,
+  route: {
+    direction: 'arrival',
+    counterpartIcao: 'YPPH',
+    counterpartLabel: 'Perth Intl (PER)',
+    label: 'PER → YKDD',
+  },
 };
 
 function finalise(
@@ -409,13 +421,22 @@ function buildMockForecast(): WeatherForecast {
 
 function buildMockFireDanger(): FireDangerRating {
   const issued = new Date(Date.now() - 12 * 3_600_000).toISOString();
+  const forecastFor = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+  const tomorrowFor = new Date(Date.now() + 8 * 3_600_000 + 86_400_000)
+    .toISOString()
+    .slice(0, 10);
   return {
     area: 'WA_FW047',
     areaName: 'Central Pilbara',
     rating: 'High',
     behaviourIndex: 27,
     issuedAt: issued,
-    forecastFor: new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10),
+    forecastFor,
+    tomorrow: {
+      rating: 'Extreme',
+      behaviourIndex: 48,
+      forecastFor: tomorrowFor,
+    },
     source: 'Emergency WA (simulated)',
   };
 }
@@ -429,25 +450,25 @@ function buildMockMovements(): AirportMovement[] {
 
   return [
     {
-      id: 'VOZ9355-arrival-mock',
-      ident: 'VOZ9355',
-      direction: 'arrival',
-      aircraftType: 'E290',
+      id: 'NWK812-departure-mock',
+      ident: 'NWK812',
+      direction: 'departure',
+      aircraftType: 'F100',
       counterpartIcao: 'YPPH',
       counterpartLabel: 'Perth Intl (PER)',
-      scheduledAt: at(170),
+      scheduledAt: at(45),
       status: 'scheduled',
       url: 'https://www.flightaware.com/live/airport/YKDD',
       updatedAt: stamp,
     },
     {
-      id: 'VOZ9368-departure-mock',
-      ident: 'VOZ9368',
-      direction: 'departure',
-      aircraftType: 'E290',
+      id: 'NWK274-arrival-mock',
+      ident: 'NWK274',
+      direction: 'arrival',
+      aircraftType: 'F100',
       counterpartIcao: 'YPPH',
       counterpartLabel: 'Perth Intl (PER)',
-      scheduledAt: at(245),
+      scheduledAt: at(170),
       status: 'scheduled',
       url: 'https://www.flightaware.com/live/airport/YKDD',
       updatedAt: stamp,

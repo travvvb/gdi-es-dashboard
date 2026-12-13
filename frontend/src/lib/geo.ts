@@ -12,8 +12,10 @@ export const YKDD_RUNWAY = '12/30';
 export const SCOPE_RADIUS_KM = 100;
 /** Inner emphasis ring: major roads are brightened inside this radius. */
 export const HIGHLIGHT_RADIUS_KM = 80;
+/** Emergency alert radius: incidents and hotspots inside this ring raise an alert. */
+export const ALERT_RADIUS_KM = 60;
 /** Range rings drawn on the tactical map, kilometres. */
-export const RING_RADII_KM = [20, HIGHLIGHT_RADIUS_KM, SCOPE_RADIUS_KM] as const;
+export const RING_RADII_KM = [20, 40, ALERT_RADIUS_KM, HIGHLIGHT_RADIUS_KM, SCOPE_RADIUS_KM] as const;
 /** TRUE bearing of runway 12 threshold. */
 export const RUNWAY_BEARING = 123;
 /** Gudai-Darri runway is ~2.6 km sealed. */
@@ -97,6 +99,84 @@ export function circleBbox(center: LatLon, radiusKm: number, steps = 720): Bbox 
 /** Bounding box of the outer 100 km operating ring. */
 export function scopeBbox(): Bbox {
   return circleBbox(YKDD, SCOPE_RADIUS_KM);
+}
+
+function collectPositions(value: unknown, out: Position[]): void {
+  if (!Array.isArray(value)) return;
+  if (typeof value[0] === 'number' && typeof value[1] === 'number') {
+    out.push([value[0], value[1]]);
+    return;
+  }
+  for (const item of value) collectPositions(item, out);
+}
+
+function ringContains(ring: number[][], point: LatLon): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (![xi, yi, xj, yj].every(Number.isFinite)) continue;
+    const intersects =
+      yi > point.lat !== yj > point.lat &&
+      point.lon < ((xj - xi) * (point.lat - yi)) / (yj - yi) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+function geometryContainsPoint(geometry: Geometry, point: LatLon): boolean {
+  if (geometry.type === 'GeometryCollection') {
+    return geometry.geometries.some((child) => geometryContainsPoint(child, point));
+  }
+  if (geometry.type === 'Point') {
+    const [lon, lat] = geometry.coordinates;
+    return haversineKm(point, { lat, lon }) < 0.05;
+  }
+  if (geometry.type === 'Polygon') {
+    const [outer, ...holes] = geometry.coordinates;
+    if (!outer || !ringContains(outer as number[][], point)) return false;
+    return !holes.some((hole) => ringContains(hole as number[][], point));
+  }
+  if (geometry.type === 'MultiPolygon') {
+    return geometry.coordinates.some((polygon) => {
+      const [outer, ...holes] = polygon;
+      if (!outer || !ringContains(outer as number[][], point)) return false;
+      return !holes.some((hole) => ringContains(hole as number[][], point));
+    });
+  }
+  return false;
+}
+
+/**
+ * Distance from `center` (default YKDD) to the nearest meaningful point of a
+ * geometry. Containment counts as zero, matching the backend scope filter.
+ */
+export function distanceToGeometryKm(
+  geometry: Geometry | null,
+  center: LatLon = YKDD
+): number | null {
+  if (!geometry) return null;
+  if (geometry.type === 'GeometryCollection') {
+    const distances = geometry.geometries
+      .map((child) => distanceToGeometryKm(child, center))
+      .filter((value): value is number => value !== null);
+    return distances.length ? Math.min(...distances) : null;
+  }
+  if (geometryContainsPoint(geometry, center)) return 0;
+
+  const positions: Position[] = [];
+  collectPositions((geometry as { coordinates?: unknown }).coordinates, positions);
+  if (positions.length === 0) {
+    const anchor = geometryAnchor(geometry);
+    return anchor ? haversineKm(center, anchor) : null;
+  }
+
+  let best = Number.POSITIVE_INFINITY;
+  for (const [lon, lat] of positions) {
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    best = Math.min(best, haversineKm(center, { lat, lon }));
+  }
+  return Number.isFinite(best) ? best : null;
 }
 
 /** Runway centreline endpoints for the 12/30 strip. */

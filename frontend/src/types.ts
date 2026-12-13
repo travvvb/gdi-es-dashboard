@@ -45,6 +45,19 @@ export interface AircraftTrackPoint {
   seenAt: string;
 }
 
+/**
+ * Scheduled FlightAware movement matched to a live ADS-B track, so the map can
+ * show where the aircraft came from or is going.
+ */
+export interface AircraftRoute {
+  direction: MovementDirection;
+  /** ICAO of the other aerodrome (YPPH, YANG, ...). */
+  counterpartIcao?: string;
+  counterpartLabel: string;
+  /** Compact route label, e.g. `PER → YKDD` or `YKDD → PER`. */
+  label: string;
+}
+
 export interface RescueAircraft {
   icao24: string;
   callsign: string;
@@ -61,6 +74,8 @@ export interface RescueAircraft {
   distanceToYkddKm: number;
   bearingToYkddDeg: number;
   isInboundToYkdd: boolean;
+  /** Matched scheduled movement route, omitted for non-scheduled traffic. */
+  route?: AircraftRoute;
   isStaleLastKnown: boolean;
   /** Recent observed positions, oldest first. */
   trail: AircraftTrackPoint[];
@@ -152,6 +167,15 @@ export interface AirportMovement {
 
 export type FeedStatus = 'ok' | 'stale' | 'error';
 
+/** One day of the published fire danger outlook. */
+export interface FireDangerDay {
+  /** Catastrophic | Extreme | Severe | High | Moderate | Low | No Rating. */
+  rating: string;
+  behaviourIndex: number | null;
+  /** AWST calendar date the rating applies to (YYYY-MM-DD). */
+  forecastFor: string;
+}
+
 /** Today's official fire danger rating for the YKDD fire weather area. */
 export interface FireDangerRating {
   area: string;
@@ -161,6 +185,8 @@ export interface FireDangerRating {
   issuedAt: string;
   /** AWST calendar date the day-0 rating applies to (YYYY-MM-DD). */
   forecastFor: string;
+  /** Next day's rating for the same area, when published. */
+  tomorrow: FireDangerDay | null;
   source: string;
 }
 
@@ -208,6 +234,7 @@ export interface LayerState {
   rings: boolean;
   warnings: boolean;
   roads: boolean;
+  railways: boolean;
   hotspots: boolean;
   places: boolean;
   mines: boolean;

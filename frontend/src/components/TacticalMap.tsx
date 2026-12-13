@@ -1,6 +1,6 @@
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   FeatureCollection,
   Geometry,
@@ -18,6 +18,7 @@ import {
 } from '../lib/format';
 import {
   AIRSTRIPS,
+  ALERT_RADIUS_KM,
   bearingDeg,
   circlePolygon,
   destinationPoint,
@@ -33,7 +34,10 @@ import {
   YKDD_RUNWAY,
 } from '../lib/geo';
 import type { Bbox } from '../lib/geo';
+import { renderHotspotOverlay } from '../lib/hotspots';
+import type { HotspotCluster } from '../lib/hotspots';
 import { MAJOR_ROADS } from '../lib/roads';
+import { RAILWAYS } from '../lib/railways';
 import type {
   DashboardState,
   EntityRef,
@@ -49,6 +53,8 @@ interface TacticalMapProps {
   onSelect: (ref: EntityRef) => void;
   onClearSelection: () => void;
   onLayersChange: (patch: Partial<LayerState>) => void;
+  /** Latest MyFireWatch hotspot clusters inside the 100 km ring. */
+  onHotspots?: (clusters: HotspotCluster[]) => void;
 }
 
 const ROAD_COLOR_EXPR = [
@@ -140,57 +146,6 @@ function parseBbox(raw: string | null): Bbox | null {
   return west < east && south < north ? { west, south, east, north } : null;
 }
 
-function mercatorY(lat: number): number {
-  return Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
-}
-
-/**
- * Clip the MyFireWatch WMS raster to the true 100 km ring in image space, so
- * hotspots in the corners of the bounding box can never be shown.
- */
-async function clipHotspotImage(blob: Blob, bbox: Bbox): Promise<string> {
-  const objectUrl = URL.createObjectURL(blob);
-  try {
-    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error('Hotspot image decode failed'));
-      img.src = objectUrl;
-    });
-
-    const width = image.naturalWidth;
-    const height = image.naturalHeight;
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D unavailable');
-
-    const top = mercatorY(bbox.north);
-    const bottom = mercatorY(bbox.south);
-    const project = ([lon, lat]: [number, number]): [number, number] => [
-      ((lon - bbox.west) / (bbox.east - bbox.west)) * width,
-      ((top - mercatorY(lat)) / (top - bottom)) * height,
-    ];
-
-    const ring = circlePolygon(YKDD, SCOPE_RADIUS_KM, 256)
-      .coordinates[0] as [number, number][];
-    ctx.beginPath();
-    ring.forEach((position, index) => {
-      const [x, y] = project(position);
-      if (index === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.closePath();
-    ctx.clip();
-    ctx.drawImage(image, 0, 0);
-
-    return canvas.toDataURL('image/png');
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
-
 const SEVERITY_COLOR_EXPR = [
   'match',
   ['get', 'severity'],
@@ -217,6 +172,7 @@ interface AircraftEntry {
   glyph: HTMLDivElement;
   callsign: HTMLSpanElement;
   meta: HTMLSpanElement;
+  route: HTMLSpanElement;
   badge: HTMLSpanElement;
 }
 
@@ -250,10 +206,13 @@ function makeAircraftElement(icao24: string): AircraftElement {
   const meta = document.createElement('span');
   meta.className = 'ac-meta';
 
-  tag.append(badge, callsign, meta);
+  const route = document.createElement('span');
+  route.className = 'ac-route';
+
+  tag.append(badge, callsign, meta, route);
   el.append(pulse, glyph, tag);
   el.dataset.icao = icao24;
-  return { el, glyph, callsign, meta, badge };
+  return { el, glyph, callsign, meta, route, badge };
 }
 
 export function TacticalMap({
@@ -264,17 +223,85 @@ export function TacticalMap({
   onSelect,
   onClearSelection,
   onLayersChange,
+  onHotspots,
 }: TacticalMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [ready, setReady] = useState(false);
+  const [measuring, setMeasuring] = useState(false);
+  const [measureKm, setMeasureKm] = useState(0);
+  const [measurePoints, setMeasurePoints] = useState(0);
 
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
   const clearRef = useRef(onClearSelection);
   clearRef.current = onClearSelection;
+  const hotspotsRef = useRef(onHotspots);
+  hotspotsRef.current = onHotspots;
+  const measuringRef = useRef(false);
+  const measurePointsRef = useRef<Array<[number, number]>>([]);
 
   const acMarkers = useRef(new Map<string, AircraftEntry>());
+
+  /**
+   * Push the in-progress measurement into the map sources and recompute the
+   * cumulative great-circle distance.
+   */
+  const syncMeasure = useCallback(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const coords = measurePointsRef.current;
+
+    const lineSource = map.getSource('measure-line') as
+      | maplibregl.GeoJSONSource
+      | undefined;
+    lineSource?.setData({
+      type: 'FeatureCollection',
+      features:
+        coords.length >= 2
+          ? [
+              {
+                type: 'Feature',
+                properties: {},
+                geometry: { type: 'LineString', coordinates: coords },
+              },
+            ]
+          : [],
+    } as FeatureCollection<LineString>);
+
+    const pointSource = map.getSource('measure-points') as
+      | maplibregl.GeoJSONSource
+      | undefined;
+    pointSource?.setData({
+      type: 'FeatureCollection',
+      features: coords.map((position) => ({
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'Point', coordinates: position },
+      })),
+    } as FeatureCollection);
+
+    let km = 0;
+    for (let index = 1; index < coords.length; index += 1) {
+      const [lonA, latA] = coords[index - 1];
+      const [lonB, latB] = coords[index];
+      km += haversineKm({ lat: latA, lon: lonA }, { lat: latB, lon: lonB });
+    }
+    setMeasureKm(km);
+    setMeasurePoints(coords.length);
+  }, []);
+
+  const clearMeasure = useCallback(() => {
+    measurePointsRef.current = [];
+    syncMeasure();
+  }, [syncMeasure]);
+
+  const toggleMeasure = useCallback(() => {
+    const next = !measuringRef.current;
+    measuringRef.current = next;
+    setMeasuring(next);
+    if (!next) clearMeasure();
+  }, [clearMeasure]);
   const incidentMarkers = useRef(new Map<string, SimpleMarkerEntry>());
   const stationMarkers = useRef(new Map<string, SimpleMarkerEntry>());
   const airstripMarkers = useRef(new Map<string, SimpleMarkerEntry>());
@@ -288,11 +315,15 @@ export function TacticalMap({
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
+    const initial = scopeBbox();
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: MAP_STYLE,
-      center: [119.32, -22.86],
-      zoom: 7.35,
+      bounds: [
+        [initial.west, initial.south],
+        [initial.east, initial.north],
+      ],
+      fitBoundsOptions: { padding: 34 },
       minZoom: 4.5,
       maxZoom: 14,
       maxPitch: 30,
@@ -375,6 +406,54 @@ export function TacticalMap({
         },
       });
 
+      /* Railways (static OSM extract, clipped to the 100 km ring) --------- */
+      map.addSource('railways', { type: 'geojson', data: RAILWAYS });
+      map.addLayer({
+        id: 'railways-line',
+        type: 'line',
+        source: 'railways',
+        layout: { 'line-cap': 'butt', 'line-join': 'round' },
+        paint: {
+          'line-color': '#8B5CF6',
+          'line-width': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            5,
+            0.5,
+            9,
+            1.1,
+            13,
+            2.1,
+          ],
+          'line-opacity': 0.5,
+          'line-dasharray': [4, 3],
+        },
+      });
+      map.addLayer({
+        id: 'railways-inner',
+        type: 'line',
+        source: 'railways',
+        filter: ['==', ['get', 'inside80'], true] as unknown as maplibregl.FilterSpecification,
+        layout: { 'line-cap': 'butt', 'line-join': 'round' },
+        paint: {
+          'line-color': '#C4B5FD',
+          'line-width': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            6,
+            0.9,
+            10,
+            2,
+            13,
+            3.4,
+          ],
+          'line-opacity': 0.9,
+          'line-dasharray': [6, 3],
+        },
+      });
+
       /* MyFireWatch satellite hotspots (100 km scope raster) -------------- */
       const fallbackBbox = scopeBbox();
       map.addSource('hotspots', {
@@ -413,11 +492,12 @@ export function TacticalMap({
       });
 
       for (const [index, radius] of RING_RADII_KM.entries()) {
-        const bearing = 38 + index * 8;
+        const bearing = 38 + index * 14;
         const spot = destinationPoint(YKDD, bearing, radius);
         const label = document.createElement('div');
         label.className = 'ring-label';
-        label.textContent = `${radius} KM`;
+        label.textContent =
+          radius === ALERT_RADIUS_KM ? `${radius} KM · ALERT` : `${radius} KM`;
         const marker = new maplibregl.Marker({ element: label, anchor: 'center' })
           .setLngLat([spot.lon, spot.lat])
           .addTo(map);
@@ -595,10 +675,45 @@ export function TacticalMap({
         },
       });
 
+      /* Distance measurement ---------------------------------------------- */
+      map.addSource('measure-line', { type: 'geojson', data: EMPTY_FC });
+      map.addLayer({
+        id: 'measure-line',
+        type: 'line',
+        source: 'measure-line',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#FACC15',
+          'line-width': 2,
+          'line-opacity': 0.95,
+          'line-dasharray': [2, 1.6],
+        },
+      });
+      map.addSource('measure-points', { type: 'geojson', data: EMPTY_FC });
+      map.addLayer({
+        id: 'measure-points',
+        type: 'circle',
+        source: 'measure-points',
+        paint: {
+          'circle-radius': 4,
+          'circle-color': '#FDE68A',
+          'circle-stroke-color': '#0B1119',
+          'circle-stroke-width': 1.5,
+        },
+      });
+
       setReady(true);
     });
 
     map.on('click', (event) => {
+      if (measuringRef.current) {
+        measurePointsRef.current = [
+          ...measurePointsRef.current,
+          [event.lngLat.lng, event.lngLat.lat],
+        ];
+        syncMeasure();
+        return;
+      }
       if (map.getLayer('incidents-fill')) {
         const features = map.queryRenderedFeatures(event.point, {
           layers: ['incidents-fill'],
@@ -629,7 +744,7 @@ export function TacticalMap({
       map.remove();
       mapRef.current = null;
     };
-  }, []);
+  }, [syncMeasure]);
 
   /* ------------------------------ layer toggles ---------------------------- */
 
@@ -660,6 +775,33 @@ export function TacticalMap({
     }
   }, [ready, layers.roads]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    const visibility = layers.railways ? 'visible' : 'none';
+    for (const id of ['railways-line', 'railways-inner']) {
+      map.setLayoutProperty(id, 'visibility', visibility);
+    }
+  }, [ready, layers.railways]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    map.getCanvas().style.cursor = measuring ? 'crosshair' : '';
+  }, [ready, measuring]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (!measuringRef.current && measurePointsRef.current.length === 0) return;
+      measuringRef.current = false;
+      setMeasuring(false);
+      clearMeasure();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [clearMeasure]);
+
   /* --------------------------- bushfire hotspots --------------------------- */
 
   useEffect(() => {
@@ -674,10 +816,11 @@ export function TacticalMap({
         // Trust the backend's rendered bbox when present; the local ring bbox is
         // identical but this keeps the raster aligned if the scope ever moves.
         const bbox = parseBbox(response.headers.get('x-scope-bbox')) ?? scopeBbox();
-        const url = await clipHotspotImage(await response.blob(), bbox);
+        const overlay = await renderHotspotOverlay(await response.blob(), bbox);
         if (cancelled) return;
         const source = map.getSource('hotspots') as maplibregl.ImageSource | undefined;
-        source?.updateImage({ url, coordinates: bboxCoordinates(bbox) });
+        source?.updateImage({ url: overlay.url, coordinates: bboxCoordinates(bbox) });
+        hotspotsRef.current?.(overlay.clusters);
         hotspotLoaded.current = true;
       } catch (err) {
         // A missing raster simply means no fires detected / feed unavailable.
@@ -841,6 +984,9 @@ export function TacticalMap({
       entry.glyph.style.transform = `rotate(${ac.headingDeg ?? 0}deg)`;
       entry.callsign.textContent = ac.callsign;
       entry.meta.textContent = `${fmtAlt(ac.altitudeFt)} · ${fmtDistance(ac.distanceToYkddKm)}`;
+      const route = ac.route?.label ?? '';
+      entry.route.textContent = route;
+      entry.route.style.display = route ? '' : 'none';
 
       const badgeText = ac.isStaleLastKnown
         ? 'LAST KNOWN'
@@ -860,7 +1006,7 @@ export function TacticalMap({
         selection?.kind === 'aircraft' && selection.id === ac.icao24
       );
       entry.el.style.zIndex = String(ac.isPriorityRescue ? 30 : ac.isInboundToYkdd ? 20 : 10);
-      entry.el.title = `${ac.callsign} · ${fmtAlt(ac.altitudeFt)} · ${fmtDeg(ac.headingDeg)} ${compass(ac.headingDeg)} · ${fmtDistance(ac.distanceToYkddKm)}`;
+      entry.el.title = `${ac.callsign} · ${fmtAlt(ac.altitudeFt)} · ${fmtDeg(ac.headingDeg)} ${compass(ac.headingDeg)} · ${fmtDistance(ac.distanceToYkddKm)}${route ? ` · ${route}` : ''}`;
     }
 
     for (const [id, entry] of acMarkers.current) {
@@ -1044,6 +1190,14 @@ export function TacticalMap({
           </button>
           <button
             type="button"
+            className={`layer-btn ${layers.railways ? 'is-on' : ''}`}
+            onClick={() => onLayersChange({ railways: !layers.railways })}
+          >
+            <span className="layer-swatch swatch-rail" />
+            RAIL
+          </button>
+          <button
+            type="button"
             className={`layer-btn ${layers.hotspots ? 'is-on' : ''}`}
             onClick={() => onLayersChange({ hotspots: !layers.hotspots })}
           >
@@ -1103,7 +1257,45 @@ export function TacticalMap({
             </button>
           </div>
         </div>
+
+        <div className="map-toolbar-group">
+          <span className="map-toolbar-label">TOOLS</span>
+          <button
+            type="button"
+            className={`layer-btn ${measuring ? 'is-on' : ''}`}
+            onClick={toggleMeasure}
+            title="Measure distance between points on the map"
+          >
+            <span className="layer-swatch swatch-measure" />
+            MEASURE
+          </button>
+        </div>
       </div>
+
+      {(measuring || measurePoints > 0) && (
+        <div className="measure-panel">
+          <div className="measure-head">
+            <span>DISTANCE</span>
+            <button
+              type="button"
+              className="measure-clear"
+              onClick={() => {
+                measuringRef.current = false;
+                setMeasuring(false);
+                clearMeasure();
+              }}
+            >
+              CLEAR
+            </button>
+          </div>
+          <div className="measure-value">
+            {measureKm.toFixed(1)} <span>KM</span>
+          </div>
+          <div className="measure-hint">
+            {measurePoints} {measurePoints === 1 ? 'POINT' : 'POINTS'} · CLICK MAP TO ADD · ESC CLEARS
+          </div>
+        </div>
+      )}
 
       <div className="map-meta">
         <span>YKDD {YKDD.lat.toFixed(4)} / {YKDD.lon.toFixed(4)}</span>
@@ -1118,6 +1310,7 @@ export function TacticalMap({
         <span><i style={{ background: SEVERITY_COLOR.watch }} />WATCH</span>
         <span><i style={{ background: SEVERITY_COLOR.advisory }} />ADVISORY</span>
         <span><i className="lg-road" />MAJOR ROAD</span>
+        <span><i className="lg-rail" />RAILWAY</span>
         <span><i className="lg-hotspot" />HOTSPOT</span>
         <span><i className="lg-place" />WAYPOINT</span>
         <span><i className="lg-rescue" />RESCUE</span>
