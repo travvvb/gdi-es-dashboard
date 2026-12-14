@@ -65,6 +65,11 @@ export function AircraftPanel({ aircraft, selectedId, onSelect }: AircraftPanelP
         ) : (
           sorted.map((ac) => {
             const selected = selectedId === ac.icao24;
+            const operator =
+              ac.carrier ??
+              (ac.operatorCategory === 'unknown'
+                ? undefined
+                : OPERATOR_LABEL[ac.operatorCategory]);
             const classes = [
               'ac-row',
               ac.isPriorityRescue ? 'is-rescue' : '',
@@ -109,8 +114,12 @@ export function AircraftPanel({ aircraft, selectedId, onSelect }: AircraftPanelP
                     <span>{ac.aircraftType ?? 'TYPE UNKN'}</span>
                     <span className="dot-sep">·</span>
                     <span>{ac.registration ?? ac.icao24.toUpperCase()}</span>
-                    <span className="dot-sep">·</span>
-                    <span>{ac.carrier ?? OPERATOR_LABEL[ac.operatorCategory]}</span>
+                    {operator && (
+                      <>
+                        <span className="dot-sep">·</span>
+                        <span>{operator}</span>
+                      </>
+                    )}
                     {(ac.originCode || ac.destinationCode) && (
                       <>
                         <span className="dot-sep">·</span>
