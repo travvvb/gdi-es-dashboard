@@ -12,6 +12,8 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
 | --- | --- |
 | ![Dashboard with alert banner](docs/screenshots/dashboard.jpg) | ![About panel](docs/screenshots/about.jpg) |
 
+*Screenshots use the built-in mock dataset; no live operational data is shown.*
+
 ```
  Anchors      YKDD / OOD  -22.5043, 119.0768   RWY 12/30   rings 20 / 40 / 60 / 80 / 100 km
  View         Opens framed to the 80 km ring; RECENTRE returns to that view
