@@ -74,7 +74,7 @@ export function AcknowledgedAlerts({
                 >
                   <span className="ack-title">{entry.title}</span>
                   <span className="ack-meta">
-                    {entry.km.toFixed(1)} KM · {entry.detail} · {timeAgo(entry.ackedAt, now)} AGO
+                    {entry.km.toFixed(1)} KM · {entry.detail} · {timeAgo(entry.ackedAt, now)}
                   </span>
                 </button>
                 <span className="ack-state">{active ? 'ACTIVE' : 'CLEARED'}</span>
