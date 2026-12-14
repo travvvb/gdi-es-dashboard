@@ -373,7 +373,7 @@ export default function App() {
   const clearSelection = useCallback(() => {
     setSelection(null);
     // Returning to the default picture after closing a selection keeps the
-    // operator oriented to the 80 km operating ring.
+    // operator oriented to the 60 km alert ring.
     setRecenterNonce((current) => current + 1);
   }, []);
 

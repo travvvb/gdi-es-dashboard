@@ -21,6 +21,7 @@ import {
   ALERT_RADIUS_KM,
   bearingDeg,
   circlePolygon,
+  DEFAULT_VIEW_RADIUS_KM,
   destinationPoint,
   geometryAnchor,
   haversineKm,
@@ -53,7 +54,7 @@ interface TacticalMapProps {
   layers: LayerState;
   selection: EntityRef | null;
   flyTarget: FlyTarget | null;
-  /** Increment to return the camera to the default 80 km framing. */
+  /** Increment to return the camera to the default 60 km framing. */
   recenterNonce: number;
   onSelect: (ref: EntityRef) => void;
   onClearSelection: () => void;
@@ -1337,9 +1338,9 @@ export function TacticalMap({
           type="button"
           className="map-recentre"
           onClick={recenter}
-          title="Return to the default 80 km operating view"
+          title={`Return to the default ${DEFAULT_VIEW_RADIUS_KM} km operating view`}
         >
-          ⌖ RECENTRE 80 KM
+          ⌖ RECENTRE {DEFAULT_VIEW_RADIUS_KM} KM
         </button>
         <div className="map-meta">
           <span>YKDD / {YKDD_ALIAS} {YKDD.lat.toFixed(4)} / {YKDD.lon.toFixed(4)}</span>

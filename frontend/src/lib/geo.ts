@@ -14,10 +14,10 @@ export const YKDD_RUNWAY = '12/30';
 export const SCOPE_RADIUS_KM = 100;
 /** Inner emphasis ring: major roads are brightened inside this radius. */
 export const HIGHLIGHT_RADIUS_KM = 80;
-/** Camera framing on first load: the 80 km range ring. */
-export const DEFAULT_VIEW_RADIUS_KM = HIGHLIGHT_RADIUS_KM;
 /** Emergency alert radius: incidents and hotspots inside this ring raise an alert. */
 export const ALERT_RADIUS_KM = 60;
+/** Camera framing on first load: the 60 km alert ring. */
+export const DEFAULT_VIEW_RADIUS_KM = ALERT_RADIUS_KM;
 /** Range rings drawn on the tactical map, kilometres. */
 export const RING_RADII_KM = [20, 40, ALERT_RADIUS_KM, HIGHLIGHT_RADIUS_KM, SCOPE_RADIUS_KM] as const;
 /** TRUE bearing of runway 12 threshold. */

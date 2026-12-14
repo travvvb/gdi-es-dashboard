@@ -17,7 +17,7 @@ const FAQ: Array<{ question: string; answer: string }> = [
   {
     question: 'Why is everything limited to 100 km?',
     answer:
-      'The outer ring is the operational scope. Incidents, aircraft, weather stations, waypoints and map overlays outside it are deliberately filtered out so the picture stays relevant to YKDD. The map opens framed to the 80 km ring; the 100 km ring is still drawn when you zoom out.',
+      'The outer ring is the operational scope. Incidents, aircraft, weather stations, waypoints and map overlays outside it are deliberately filtered out so the picture stays relevant to YKDD. The map opens framed to the 60 km alert ring; the 100 km ring is still drawn when you zoom out.',
   },
   {
     question: 'Where does the data come from?',
