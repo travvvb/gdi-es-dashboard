@@ -1,28 +1,41 @@
-﻿# GUDAI-DARRI // YKDD OPS
+﻿# GUDAI-DARRI // YKDD / OOD OPS
 
-Self-hosted tactical situational awareness dashboard for **Gudai-Darri / Koodaideri Mine Airport (YKDD)**, East Pilbara, Western Australia.
+[![Release](https://img.shields.io/github/v/release/travvvb/gdi-es-dashboard?display_name=tag&sort=semver)](https://github.com/travvvb/gdi-es-dashboard/releases)
+[![Issues](https://img.shields.io/github/issues/travvvb/gdi-es-dashboard)](https://github.com/travvvb/gdi-es-dashboard/issues)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA, fire-danger, satellite hotspot and Main Roads feeds into SQLite, and a React/MapLibre frontend that streams the tactical picture over SSE. Built to be deployed from GitHub into Dockhand (Docker Compose) and exposed through a Cloudflare Tunnel with Cloudflare Access in front.
+Self-hosted tactical situational awareness dashboard for **Gudai-Darri / Koodaideri Mine Airport (YKDD / OOD)**, East Pilbara, Western Australia.
+
+One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA, fire-danger, satellite hotspot and Main Roads feeds into SQLite, and a React/MapLibre frontend that streams the tactical picture over SSE. Deploy with Docker Compose; an identity-aware proxy can sit in front if the view is exposed beyond a trusted network. The first public release is tagged `v1.0.0`.
+
+| Tactical map, alerts and acknowledged log | About, sources and issues |
+| --- | --- |
+| ![Dashboard with alert banner](docs/screenshots/dashboard.jpg) | ![About panel](docs/screenshots/about.jpg) |
 
 ```
- Anchors      YKDD  -22.5043, 119.0768   RWY 12/30   rings 20 / 40 / 60 / 80 / 100 km
+ Anchors      YKDD / OOD  -22.5043, 119.0768   RWY 12/30   rings 20 / 40 / 60 / 80 / 100 km
+ View         Opens framed to the 80 km ring; RECENTRE returns to that view
  Scope        All ingested and displayed data sits inside the 100 km ring
  Weather      YKDD METAR on-aerodrome; YBRY and YCHK in-ring stations
  Now          YKDD current condition, feels-like and humidity (Open-Meteo)
  Forecast     YKDD 4-day Open-Meteo outlook (condition, temps, rain, wind)
  Fire danger  Emergency WA rating for Central Pilbara (WA_FW047) + tomorrow
  Hotspots     MyFireWatch satellite detections, clipped to the 100 km ring
- Alerts       Emergency WA incidents and hotspots inside 60 km, visual + sound
+ Alerts       Emergency WA + hotspots: 60 km YKDD, 20 km Auski, 10 km Youngaleena
+ Alert log    Acknowledged triggers persist locally for 12 hours
+ Refresh      Manual REFRESH button; no automatic page reload
+ Sound        Opt-in SOUND ON/OFF toggle for new alert triggers
  Clock        AWST (UTC+8), live
  Retention    Lost ADS-B targets stay as LAST KNOWN for 10 minutes
  Track        20 minutes of recent ADS-B positions drawn as an aircraft tail
- Routes       Scheduled FlightAware origin/destination shown on matched tracks
+ Routes       Departure, destination and carrier on every matched flight
+ Standby      Aircraft scheduled to depart YKDD shown waiting at the apron
  Fallbacks    FlightAware → ADS-B observed movements; AWC → BoM → VATSIM METAR
  Airstrips    All registered strips within the 100 km ring
  Roads        Static OSM major-road overlay, highlighted inside 80 km
  Railways     Static OSM rail network, highlighted inside 80 km
  Places       Auski Roadhouse, Youngaleena Bunlima Community
- Minesites    13 in-ring Pilbara iron ore operations (toggle on the map)
+ Minesites    14 in-ring Pilbara iron ore operations incl. Gudai-Darri
 ```
 
 ---
@@ -30,10 +43,8 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
 ## 1. Architecture
 
 ```
-                        Cloudflare edge
-                     (Access policy + TLS)
-                              │
-                     cloudflared tunnel
+                    TLS reverse proxy
+                  (optional, identity-aware)
                               │
                     ┌─────────▼──────────┐
    browser ────────▶│  frontend (nginx)  │  <host-ip>:8085  →  80
@@ -73,6 +84,8 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
 .
 ├── docker-compose.yml          # two services + named volume + healthchecks
 ├── .env.example                # every tunable, safe defaults, MOCK_MODE=false last
+├── LICENSE                     # MIT
+├── docs/screenshots/           # dashboard and about screenshots used above
 ├── backend/
 │   ├── Dockerfile              # node:22-bookworm build, slim runtime, non-root
 │   ├── src/
@@ -82,7 +95,7 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
 │   │   ├── config.ts           # env parsing + defaults
 │   │   ├── mock.ts             # deterministic simulated Pilbara picture
 │   │   ├── workers/            # flights, emergencyWa, fireDanger, forecast, hotspots, roads, weather, schedule
-│   │   └── utils/              # geo, metar, classify, http, hash
+│   │   └── utils/              # geo, metar, classify, carrier, http, hash
 │   └── tsconfig.json           # CommonJS output (better-sqlite3 friendly)
 └── frontend/
     ├── Dockerfile              # node:22-alpine build → nginx:1.27-alpine
@@ -104,7 +117,7 @@ Defined once in [`backend/src/schema.ts`](backend/src/schema.ts) and mirrored in
 | Type | Purpose |
 | --- | --- |
 | `OpsIncident` | Regional alert/notice. `severity: info \| advisory \| watch \| emergency`, optional GeoJSON `geometry`, `source` (`emergency_wa`, `main_roads_wa`, `bom_warning`), `category`, `issuedAt`, `updatedAt`, `url`. |
-| `RescueAircraft` | ADS-B track: identity, `operatorCategory`, `isPriorityRescue`, position, altitude/speed/vertical rate/heading, `distanceToYkddKm`, `bearingToYkddDeg`, `isInboundToYkdd`, optional `route` (`direction`, counterpart ICAO/label, compact `label` such as `PER → YKDD`) when a scheduled movement matches the callsign, `isStaleLastKnown`, `trail` (recent observed positions), `lastSeenAt`. |
+| `RescueAircraft` | ADS-B/FlightAware track: identity, `operatorCategory`, `isPriorityRescue`, position, altitude/speed/vertical rate/heading, `distanceToYkddKm`, `bearingToYkddDeg`, `isInboundToYkdd`, optional `route`, `carrier`, `originLabel`/`destinationLabel` and compact `originCode`/`destinationCode`, `isOnGround`, `isStandby`, `isStaleLastKnown`, `trail` (recent observed positions), `lastSeenAt`. |
 | `WeatherTelemetry` | Parsed METAR: temp, dewpoint, wind, gusts, visibility, QNH, `flightCategory` (`VFR/MVFR/IFR/LIFR/UNKNOWN`), raw METAR. |
 | `WeatherForecast` | Current conditions plus daily outlook for YKDD: `location`, `issuedAt`, `source`, `current` (`observedAt`, temp, feels-like, humidity, wind/gusts, rain, WMO `code`, `summary`), and `days[]` with `date` (AWST), WMO `code`, `summary`, min/max °C, rain chance/sum, dominant wind. |
 | `FireDangerRating` | Emergency WA fire danger for the configured fire weather area: `area` (`WA_FW047`), `areaName`, day-0 `rating`, `behaviourIndex`, `issuedAt`, `forecastFor` (AWST date), `tomorrow` (day-1 `rating`, `behaviourIndex`, `forecastFor`, or `null`), `source`. |
@@ -163,7 +176,7 @@ cd backend  && npx tsc -p tsconfig.json --noEmit && npm run build
 cd frontend && npx tsc -p tsconfig.json --noEmit && npm run build
 ```
 
-`MOCK_MODE=true` does **not** start the live ingest workers. It seeds four regional incidents, three in-ring METAR observations (YKDD, YBRY, YCHK), a simulated current condition and 4-day YKDD forecast, a simulated `High` Central Pilbara fire danger rating with an `Extreme` day-1 outlook, four aircraft (an inbound RFDS PC-12, a rescue AW139, a departing FIFO Fokker 100, and one permanently stale `LAST KNOWN` target) plus two matching FlightAware movements so the FIFO tracks carry `YKDD → YPPH` / `YPPH → YKDD` route labels, and ticks every 5 seconds so SSE updates and movement are visible immediately.
+`MOCK_MODE=true` does **not** start the live ingest workers. It seeds regional incidents, three in-ring METAR observations (YKDD, YBRY, YCHK), a simulated current condition and 4-day YKDD forecast, a simulated `High` Central Pilbara fire danger rating with an `Extreme` day-1 outlook, five aircraft (an inbound RFDS PC-12, a rescue AW139, a departing FIFO Fokker 100, one permanently stale `LAST KNOWN` target and one `STANDBY` aircraft waiting at YKDD) plus three matching FlightAware movements so each FIFO track carries departure, destination and carrier labels, and ticks every 5 seconds so SSE updates and movement are visible immediately.
 
 ---
 
@@ -177,12 +190,12 @@ docker compose ps
 curl -s http://<host-ip>:8085/api/health | jq .
 ```
 
-Open <http://<host-ip>:8085> from any machine on the LAN (for example `http://192.168.1.208:8085`).
+Open <http://<host-ip>:8085> from any machine on the LAN.
 
 - `gd_ops_data` is a named volume mounted at `/app/data`; SQLite survives `docker compose down` and image rebuilds (it is removed by `docker compose down -v`).
 - `frontend` waits for `backend` to pass its healthcheck (`depends_on: condition: service_healthy`).
 - The backend runs as the unprivileged `node` user with `no-new-privileges`.
-- Change the published port with `ports:` in `docker-compose.yml` if 8085 is taken. There is no app-level login, so on a LAN anyone who can reach the host can read the dashboard — restrict it with a host firewall, and use Cloudflare Access when you expose it beyond the site network.
+- Change the published port with `ports:` in `docker-compose.yml` if 8085 is taken. There is no app-level login, so on a LAN anyone who can reach the host can read the dashboard — restrict it with a host firewall, and put an identity-aware proxy in front if you expose it beyond the site network.
 
 ### Environment
 
@@ -192,7 +205,7 @@ All values are optional; compose supplies the defaults shown.
 | --- | --- | --- |
 | `MOCK_MODE` | `false` | `true` = simulated data, live workers disabled. |
 | `LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error`. |
-| `FLIGHT_RADIUS_KM` | `100` | Outer operational scope; map rings are 20/40/60/80/100 and the 60 km ring drives emergency alerting. |
+| `FLIGHT_RADIUS_KM` | `100` | Outer operational scope; map rings are 20/40/60/80/100. The 60 km YKDD, 20 km Auski and 10 km Youngaleena rings drive emergency alerting. |
 | `FLIGHT_RETENTION_MIN` | `10` | LAST KNOWN retention after transponder loss. |
 | `FLIGHT_TRAIL_MIN` | `20` | Observed track kept for the aircraft tail. |
 | `FLIGHT_POLL_SEC` | `15` | ADS-B cadence. |
@@ -234,24 +247,20 @@ All values are optional; compose supplies the defaults shown.
 
 Dockhand builds a Compose stack from a Git repository. The exact labels vary slightly by Dockhand version; the flow below is the standard "Git-backed stack" path.
 
-1. **Push the repository.** This folder is already the repository root (`docker-compose.yml` at the top).
+1. **Fork or clone the public repository.** The repository root contains `docker-compose.yml`.
    ```bash
-   git init
-   git add .
-   git commit -m "Gudai-Darri YKDD ops dashboard"
-   git branch -M main
-   git remote add origin git@github.com:<org>/<repo>.git
-   git push -u origin main
+   git clone https://github.com/travvvb/gdi-es-dashboard.git
+   cd gdi-es-dashboard
    ```
    Do **not** commit `.env` — only `.env.example` is tracked.
 
-2. **Prepare the host.** On the Docker host, confirm Dockhand can reach GitHub (SSH deploy key or a PAT for private repos), the Docker registry (base images), the npm registry, and GitHub releases (better-sqlite3 prebuilt binaries). Port `8085` must be free.
+2. **Prepare the host.** On the Docker host, confirm Dockhand can reach GitHub, the Docker registry (base images), the npm registry, and GitHub releases (better-sqlite3 prebuilt binaries). Port `8085` must be free.
 
    The compose file deliberately names **no images**: both services are built locally by Dockhand, so no Docker Hub repository or `docker login` is involved. Do not add `image:` back unless you intend to push and pull from a registry.
 
 3. **Create the stack in Dockhand.**
    - *Stacks → Add stack → Git repository.*
-   - Repository URL: `https://github.com/<org>/<repo>.git` (or the SSH URL with a deploy key).
+   - Repository URL: `https://github.com/travvvb/gdi-es-dashboard.git` (or your fork).
    - Branch: `main`.
    - Compose file path: `docker-compose.yml`.
    - Project name: `gudai-darri-ops`.
@@ -292,85 +301,40 @@ Dockhand builds a Compose stack from a Git repository. The exact labels vary sli
 
 ---
 
-## 6. Cloudflare Tunnel + Access
+## 6. Exposing beyond the LAN
 
-Assumption: the domain is already on Cloudflare (nameservers delegated), and you have Zero Trust enabled (free plan is fine).
+The app has no login of its own. Keep port `8085` on a trusted network, or front it with a TLS reverse proxy that enforces authentication (an identity-aware proxy, a VPN, or your organisation's standard gateway). Only the frontend needs to be reachable; `/api/` is proxied by nginx to the backend over the internal network.
 
-### 6a. Create the tunnel (dashboard-managed, recommended)
+Two things matter for a proxy in front of this app:
 
-1. Cloudflare dashboard → **Zero Trust → Networks → Tunnels → Create a tunnel**.
-2. Connector type **Cloudflared**, name it e.g. `gd-ops`.
-3. Copy the connector token from the install command (`eyJhIjoi...`). Do not paste it into the repo.
-4. Run the connector. Two supported placements:
+- **Do not buffer SSE.** nginx is already configured with `proxy_buffering off` for `/api/stream`. Disable response buffering and caching for `/api/*` in any additional proxy.
+- **Protect the whole hostname.** The dashboard, its API and its stream share one origin, so a path-only rule leaves the data endpoints open.
 
-   **A. Same compose project (simplest networking).** Add a `cloudflared` service on the `internal` network so it can resolve `frontend` by name:
-
-   ```yaml
-   services:
-     cloudflared:
-       image: cloudflare/cloudflared:latest
-       container_name: gd-ops-tunnel
-       restart: unless-stopped
-       command: tunnel --no-autoupdate run
-       environment:
-         TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
-       networks:
-         - internal
-   ```
-   Add `CLOUDFLARE_TUNNEL_TOKEN=...` to `.env` (never commit it) and `cloudflared` to the compose file in Dockhand. Public hostname service target: `http://frontend:80`.
-
-   **B. Tunnel already running on the host.** Point it at the published port: `http://127.0.0.1:8085`. If cloudflared itself runs in a different container, use `http://host.docker.internal:8085` (Linux: add `extra_hosts: ["host.docker.internal:host-gateway"]`) or join `gd-ops-internal` and use `http://frontend:80`.
-
-5. Back in the tunnel → **Public hostnames → Add a public hostname**:
-   - Subdomain: `ops`, Domain: `example.com` → `https://ops.example.com`.
-   - Service type: **HTTP**, URL: `frontend:80` (option A) or `127.0.0.1:8085` (option B).
-   - Leave TLS options at default (cloudflared terminates to plain HTTP inside the network).
-6. Visit the hostname. Cloudflare issues the edge certificate automatically. SSE passes through cloudflared; the browser may reconnect occasionally, which `EventSource` handles transparently.
-
-> If you use a locally-managed tunnel (`cloudflared tunnel create` + `config.yml`), the ingress rule is `service: http://frontend:80` (or `http://127.0.0.1:8085`), and the credentials JSON + config must live on the host, not in Git.
-
-### 6b. Put Cloudflare Access in front
-
-1. **Zero Trust → Access → Applications → Add an application → Self-hosted.**
-2. Application name `Gudai-Darri Ops`; session duration e.g. 8 hours.
-3. **Application domain:** `ops.example.com` (add `www` or additional hostnames if used). Do not protect only a path — Access protects the whole hostname, which is what you want because the app itself has no login.
-4. **Policies → Add a policy:**
-   - Name `Mine ops staff`.
-   - Action **Allow**.
-   - Include → *Emails* (list addresses) or *Groups* mapped from an IdP, or *Emails ending in* `@yourcompany.com`.
-   - Optional: require **MFA** / **WARP** in the policy's require rules.
-5. Identity provider: One-time PIN works out of the box; Okta/Entra/Google can be added under **Settings → Authentication**.
-6. Save. First visit redirects to the Cloudflare Access login, then sets a signed `CF_Authorization` cookie scoped to the hostname. The SSE connection and API calls inherit it.
-7. **Optional hardening:**
-   - **Access → Service Auth** for machine clients (curl/scripts) to obtain a `CF-Access-Client-Id/Secret` pair.
-   - **WAF → Rate limiting** on `/api/` if the hostname is broadly reachable.
-   - Block wider exposure: firewall `8085` to the site LAN (or the Docker host only) and rely on Cloudflare Access for anything beyond it.
-   - Add `Access-Control-Allow-Origin` is **not** needed — the frontend and API share the hostname, and nginx proxies `/api/`.
-
-### 6c. Verify the public path
+Verify the path from outside:
 
 ```bash
-curl -sI https://ops.example.com                 # 302 to cloudflareaccess.com when unauthenticated
-curl -s  https://ops.example.com/api/health      # after Access login / service token
-curl -N  https://ops.example.com/api/stream      # events should arrive within seconds
+curl -s  https://<hostname>/api/health      # JSON feed summary
+curl -N  https://<hostname>/api/stream      # event: state within a few seconds
 ```
 
-If `event: state` does not arrive but `/api/health` works, an intermediate proxy is buffering; nginx is already configured with `proxy_buffering off`, so check any extra Cloudflare Rules (e.g. "Cache Everything") and disable caching for `/api/*`.
+If the stream connects but no `event: state` arrives, an intermediate proxy is buffering. If `/api/health` fails, check that the proxy forwards to `frontend:80` (same compose network) or `127.0.0.1:8085` (published host port).
 
 ---
 
 ## 7. Frontend behaviour that matters operationally
 
-- **Map**: MapLibre GL, Esri Dark Gray Canvas basemap (keyless) with an Esri satellite toggle, YKDD airfield cross, runway 12/30, dashed labelled 20/40/60/80/100 km rings (the 60 km ring is the alert ring), major-road overlay highlighted inside 80 km, OSM railways (brightened inside 80 km), severity-coloured warning polygons, MyFireWatch hotspots clipped to the 100 km ring, static Auski Roadhouse / Youngaleena Bunlima waypoints, 13 in-ring minesites (Christmas Creek, Yandi, Yandicoogina, Iron Valley, Cloudbreak, Area C, Hope Downs, South Flank, Wonmunna, Rhodes Ridge, West Angelas, Roy Hill and Marandoo), and every registered airstrip inside the 100 km ring (OurAirports, closed strips removed). The initial camera is framed to the full 100 km ring.
-- **Aircraft**: rotated SVG markers, a 2-minute heading vector derived from ground speed, a 20-minute observed trail drawn behind each track, pulsing rings for rescue traffic, amber dashed styling and a `LAST KNOWN` badge for stale tracks. When a live track's callsign matches a scheduled FlightAware movement, the marker and inspector show the route (e.g. `PER → YKDD`). Selecting a row or marker opens the inspector and flies the map; incoming SSE updates never steal the camera. Where community ADS-B has no receiver, the FlightAware live-track watch list (`FLIGHTAWARE_WATCH`, plus current YKDD board flights) fills the gap from FlightAware's public track poll, still clipped to the 100 km ring.
+- **Map**: MapLibre GL, Esri Dark Gray Canvas basemap (keyless) with an Esri satellite toggle, YKDD/OOD airfield cross, runway 12/30, dashed labelled 20/40/60/80/100 km rings, major-road overlay highlighted inside 80 km, OSM railways (brightened inside 80 km), severity-coloured warning polygons, MyFireWatch hotspots clipped to the 100 km ring, static Auski Roadhouse / Youngaleena Bunlima waypoints, 14 in-ring minesites (Gudai-Darri, Christmas Creek, Yandi, Yandicoogina, Iron Valley, Cloudbreak, Area C, Hope Downs, South Flank, Wonmunna, Rhodes Ridge, West Angelas, Roy Hill and Marandoo), and every registered airstrip inside the 100 km ring (OurAirports, closed strips removed). The camera opens framed to the 80 km ring; `RECENTRE 80 KM` returns to that framing, which also happens when a selection is closed.
+- **Aircraft**: rotated SVG markers, a 2-minute heading vector derived from ground speed, a 20-minute observed trail drawn behind each track, pulsing rings for rescue traffic, amber dashed styling and a `LAST KNOWN` badge for stale tracks. Every flight shows departure, destination and carrier where known (`NETWORK · YKDD → PER`), on the map tag, tooltip, list row and inspector. When a live track's callsign matches a scheduled FlightAware movement, the scheduled route is attached. Aircraft waiting at YKDD appear as green `STANDBY` markers at the apron even when no receiver sees their transponder. Selecting a row or marker opens the inspector and flies the map; incoming SSE updates never steal the camera. Where community ADS-B has no receiver, the FlightAware live-track watch list (`FLIGHTAWARE_WATCH`, plus current YKDD board flights) fills the gap from FlightAware's public track poll, still clipped to the 100 km ring.
 - **Weather, forecast and fire danger**: the HUD shows YKDD's own METAR (temperature, wind, QNH, flight category) plus the current Open-Meteo condition, feels-like temperature and humidity, the next three days of the YKDD forecast (condition, max/min °C and rain chance) and the Emergency WA fire danger rating for Central Pilbara, with tomorrow's day-1 rating underneath. Opening the YKDD station shows current condition, feels-like, humidity and the full 4-day table (summary, temperatures, rain chance, dominant wind). In-ring stations are also plotted on the map.
-- **Hotspots and 60 km alerting**: the backend renders the MyFireWatch WMS layer for the 100 km bbox and serves a transparent PNG. The frontend clips it to the true ring on canvas before display, so corner detections outside the scope never appear, and decodes the raster pixels into hotspot clusters. Any Emergency WA incident geometry or hotspot cluster inside 60 km raises a red on-screen banner with the distance and bearing; an optional SOUND ON button (enabled by the click, as browsers require) plays a three-tone audible alert when a new trigger appears.
+- **Hotspots and ring alerting**: the backend renders the MyFireWatch WMS layer for the 100 km bbox and serves a transparent PNG. The frontend clips it to the true ring on canvas before display, so corner detections outside the scope never appear, and decodes the raster pixels into hotspot clusters. Emergency WA incidents and hotspot clusters raise a banner in the tightest ring that contains them: 60 km around YKDD, 20 km around Auski Roadhouse and 10 km around Youngaleena Bunlima. Each banner shows distance/bearing from its own anchor plus its own ACK action; an optional `SOUND ON` toggle plays a three-tone audible alert when a new trigger appears.
+- **Acknowledged alerts**: `ACK` moves a trigger into the `ACKNOWLEDGED` panel under the airport information at the top right and suppresses its banner. Entries persist in `localStorage` for 12 hours and show `ACTIVE` while the trigger is still live or `CLEARED` once it has gone. Remove a row with `×`, or clear the log with `CLEAR`; removing an active entry brings its banner back.
+- **Refresh and sound**: live feeds push over SSE; the HUD `REFRESH` button re-fetches a snapshot without reloading the page or moving the camera. There is no hourly auto-refresh. `SOUND ON/OFF` controls audible alert tones and is remembered only for the open session, because browsers require a click before audio can play.
 - **Distance tool**: `MEASURE` in the map toolbar turns clicks into a cumulative great-circle trace with a live kilometre readout; `CLEAR` or **Esc** resets it.
 - **Selection safety**: selections resolve by id against the latest state, so a target disappearing after retention shows "TRACK NO LONGER AVAILABLE" instead of stale details.
-- **Movements**: the left panel lists inbound and outbound YKDD movements for the next 12 h (arrival/departure flag, AWST time, countdown, status, and the counterpart aerodrome) from the public FlightAware board. Rows link to the flight's history page. An empty list renders "NO SCHEDULED MOVEMENTS · NEXT 12H" because YKDD is a low-traffic FIFO strip. If FlightAware is blocked, observed ground/air transitions are inserted from ADS-B with an `ADS-B` badge, `OBSERVED` countdown and `SCHEDULE + ADS-B OBSERVED` footer note, then removed automatically when the published board recovers.
+- **Movements**: the left panel lists inbound and outbound YKDD movements for the next 12 h (arrival/departure flag, AWST time, countdown, status, counterpart aerodrome and carrier) from the public FlightAware board. Rows link to the flight's history page. An empty list renders "NO SCHEDULED MOVEMENTS · NEXT 12H" because YKDD is a low-traffic FIFO strip. If FlightAware is blocked, observed ground/air transitions are inserted from ADS-B with an `ADS-B` badge, `OBSERVED` countdown and `SCHEDULE + ADS-B OBSERVED` footer note, then removed automatically when the published board recovers.
 - **Health footer**: stream state, `MOCK DATA` when active, a pill per feed with age and status, a `DEGRADED` chip when the stream errors, and a `BUILD` stamp so the deployed bundle can be matched to a commit.
-- **Resilience**: `useOpsStream` bootstraps from `/api/state`, then follows `/api/stream`; while the stream is down it polls the snapshot every 15 s. The page also reloads itself once an hour so a wall display never drifts. `ABOUT` in the HUD opens a short overview, FAQ and contact (`gd-dash@travb.wtf`).
-- **Escape** closes the inspector, the About panel and an active measurement. Layer toggles cover satellite, rings, roads, railways, hotspots, places, minesites, warnings, airstrips, and all-vs-rescue/inbound traffic. Selecting a minesite marker opens its operator, bearing/distance and site note.
+- **Resilience**: `useOpsStream` bootstraps from `/api/state`, then follows `/api/stream`; while the stream is down it polls the snapshot every 15 s. `ABOUT` opens the overview, FAQ, repository link and issue tracker. Report bugs at <https://github.com/travvvb/gdi-es-dashboard/issues>.
+- **Escape** closes the inspector, the About panel and an active measurement. Layer toggles cover satellite, rings, roads, railways, hotspots, places, minesites, warnings, airstrips, and all-vs-rescue/inbound traffic. Selecting a minesite marker opens its operator, bearing/distance and site note. The attribution control is compact by default, and the old fixed freshness strip has been removed.
 
 ---
 
@@ -380,18 +344,18 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 | --- | --- |
 | `backend`: `npx tsc -p tsconfig.json --noEmit` | clean |
 | `backend`: `npm run build` | emits `dist/` (CommonJS) |
-| `backend`: `MOCK_MODE=true node dist/index.js` | listening on `:3101` |
+| `backend`: `MOCK_MODE=true node dist/index.js` | listening on `:3001` |
 | `GET /api/health` | `200`, eight feeds `ok`, `mockMode: true` |
-| `GET /api/state` | 3 in-scope incidents, 4 aircraft, 2 movements (`movementWindowHours: 12`), 3 METAR (`YKDD`,`YBRY`,`YCHK`), 4-day forecast, Central Pilbara fire danger, 8 health entries |
+| `GET /api/state` | 3 in-scope incidents, 5 aircraft (1 `STANDBY`, 1 `LAST KNOWN`), 3 movements (`movementWindowHours: 12`), 3 METAR (`YKDD`,`YBRY`,`YCHK`), 4-day forecast, Central Pilbara fire danger, 8 health entries |
 | `GET /api/stream` | `200 text/event-stream`, `retry: 3000`, `event: state` frame |
 | Live METAR | AWC's batch returned invalid JSON during verification; the BoM WA METAR board supplied all three in-ring stations (`YKDD`, `YBRY`, `YCHK`) with no per-station requests |
 | Live Emergency WA | Public JSON API polled with strict 100 km scope; all out-of-ring geometry (e.g. `120.25,-20.86`, ~310 km) dropped |
 | Live fire danger | `WA_FW047` Central Pilbara day-0 rating parsed (`Moderate`, behaviour index `19`, forecast `2026-12-12`) with the day-1 outlook persisted alongside it |
 | Railway dataset | OSM/Overpass extract clipped to the 100 km ring: 161 lines, 127 also inside 80 km; rendered as 161 source features in a browser run |
-| Browser run (Vite preview + mock API) | 4 aircraft with trails and route labels, 2 movement rows (ARR/DEP, countdown, status), 4 incident rows, 6 green feed pills, airstrip and mine markers, five labelled rings, 60 km alert banner, distance tool (67.6 km over two points), About panel with 7 FAQ entries, `BUILD` stamp; only the expected mock hotspot `404` in the console |
-| Mock contracts | `/api/state` returned day-0 `High` + day-1 `Extreme` fire danger and matched `NWK812`/`NWK274` tracks with `YKDD → YPPH` / `YPPH → YKDD` routes |
+| Browser run (Vite preview + mock API) | 5 aircraft (one `STANDBY` at the apron, one `LAST KNOWN`), 3 movement rows (1 ARR / 2 DEP with countdown, status and carrier), 3 incident rows, 8 green feed pills, airstrip markers, 14 minesite markers including Gudai-Darri, five labelled rings with the camera framed to 80 km, a Youngaleena 10 km alert banner at 7.2 km, ACK → acknowledged log with ACTIVE/CLEARED plus remove and CLEAR, SOUND ON/OFF, RECENTRE, `YKDD / OOD` labels, repository/issues links in About, `BUILD` stamp; no console errors (the mock hotspot `404` is expected) |
+| Mock contracts | `/api/state` returned day-0 `High` + day-1 `Extreme` fire danger, matched `NWK812`/`NWK274` tracks with `YKDD → YPPH` / `YPPH → YKDD` routes, and a synthesized `NWK820` standby marker at the apron |
 | Live forecast | Open-Meteo current condition plus 4-day YKDD outlook parsed (temps, WMO summary, rain chance, wind) |
-| Minesite dataset | 13 published Pilbara iron ore sites filtered to the 100 km ring; nearest Christmas Creek 14.5 km, furthest Marandoo 99.3 km |
+| Minesite dataset | 14 published Pilbara iron ore sites filtered to the 100 km ring, including Gudai-Darri 5.9 km from YKDD and Marandoo at the outer edge (99.3 km) |
 | Live MyFireWatch | WMS `GetMap` rendered for the 100 km bbox, served as `image/png` (6.8 KB), `x-scope-bbox` present |
 | Airstrip dataset | 28 registered strips filtered to 17 inside the 100 km ring; YBRY nearest |
 | Live ADS-B | `adsb.lol` and `adsb.fi` both returned HTTP 200 and merged by ICAO; OpenSky answered on its slow cadence, keeping the feed `ok` with 0 aircraft in a genuinely quiet scope |
@@ -401,7 +365,7 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 | `frontend`: `npx tsc -p tsconfig.json --noEmit` | clean |
 | `frontend`: `npm run build` | Vite production bundle |
 
-**Not verified here:** `docker compose up` and `nginx` proxying, because Docker is not installed on the authoring machine. The compose file and nginx config are standard and were reviewed by hand; run the two commands in §4 on the target host as the final acceptance step.
+**Deployment note:** Docker Compose and the nginx same-origin proxy were exercised on the deployment host during release acceptance. Run the commands in §4 on your own host as the final acceptance step.
 
 ---
 
@@ -418,7 +382,7 @@ If `event: state` does not arrive but `/api/health` works, an intermediate proxy
 - **Hotspots are satellite detections, not confirmed fires.** MyFireWatch pixels can include industry flares, prescribed burns and false positives, and the public service exposes only a WMS raster. The 60 km hotspot alert is derived in the browser from coloured pixels in that raster, so it can lag the WMS cache, miss dim detections or be displaced by up to a pixel cluster (~1–2 km). Treat the layer and its alert as a cue to check official warnings, not as an incident feed.
 - **Fire danger is a forecast-area rating.** Emergency WA publishes one rating per day for the whole Central Pilbara area (`WA_FW047`); it is not site-specific and can change when the forecast is reissued. The day-1 value shown under the current rating is the next published outlook, not a YKDD-specific forecast.
 - **Single writer.** One backend process owns SQLite (WAL). Do not scale the backend to multiple replicas against the same volume.
-- **No application-level auth.** Access control is delegated to Cloudflare Access (or your reverse proxy). Port 8085 is published on the host's interfaces for LAN use, so keep the host on a trusted network and firewall the port; never forward it to the internet.
+- **No application-level auth.** Access control is delegated to your reverse or identity-aware proxy. Port 8085 is published on the host's interfaces for LAN use, so keep the host on a trusted network and firewall the port; never forward it to the internet.
 - **Time base.** All stored timestamps are UTC ISO-8601; the UI renders AWST only.
 
 ---

@@ -15,6 +15,10 @@ import type { DashboardState } from '../types';
 interface TopHudProps {
   state: DashboardState | null;
   connected: boolean;
+  soundOn: boolean;
+  onToggleSound: () => void;
+  refreshing: boolean;
+  onRefresh: () => void;
   onOpenAbout: () => void;
 }
 
@@ -52,7 +56,15 @@ function Counter({
   );
 }
 
-export function TopHud({ state, connected, onOpenAbout }: TopHudProps) {
+export function TopHud({
+  state,
+  connected,
+  soundOn,
+  onToggleSound,
+  refreshing,
+  onRefresh,
+  onOpenAbout,
+}: TopHudProps) {
   const now = useNow(1000);
   const date = new Date(now);
   // Prefer the on-aerodrome METAR; otherwise use the first in-scope station.
@@ -85,19 +97,39 @@ export function TopHud({ state, connected, onOpenAbout }: TopHudProps) {
         <div className="brand-text">
           <h1>
             GUDAI-DARRI <span className="brand-slash">//</span>{' '}
-            <span className="brand-accent">YKDD OPS</span>
+            <span className="brand-accent">YKDD / OOD</span> OPS
             <span
               className={`link-dot ${connected ? 'is-live' : 'is-down'}`}
               title={connected ? 'Telemetry stream live' : 'Reconnecting to telemetry stream'}
             />
           </h1>
           <div className="brand-sub">
-            EAST PILBARA · WESTERN AUSTRALIA · 100 KM TACTICAL SCOPE
+            YKDD ALSO KNOWN AS OOD · EAST PILBARA · WESTERN AUSTRALIA · 100 KM TACTICAL SCOPE
           </div>
         </div>
-        <button type="button" className="hud-about" onClick={onOpenAbout}>
-          ABOUT
-        </button>
+        <div className="hud-actions">
+          <button
+            type="button"
+            className="hud-action"
+            onClick={onRefresh}
+            disabled={refreshing}
+            title="Fetch a fresh snapshot without moving the map"
+          >
+            {refreshing ? 'SYNC…' : 'REFRESH'}
+          </button>
+          <button
+            type="button"
+            className={`hud-action ${soundOn ? 'is-on' : ''}`}
+            onClick={onToggleSound}
+            aria-pressed={soundOn}
+            title={soundOn ? 'Mute audible alerts' : 'Enable audible alerts'}
+          >
+            {soundOn ? 'SOUND ON' : 'SOUND OFF'}
+          </button>
+          <button type="button" className="hud-action" onClick={onOpenAbout}>
+            ABOUT
+          </button>
+        </div>
       </div>
 
       <div className="hud-clocks">
@@ -127,7 +159,7 @@ export function TopHud({ state, connected, onOpenAbout }: TopHudProps) {
                 {wx.tempC === null ? '—' : `${Math.round(wx.tempC)}°`}
               </span>
               <span className="wx-station">
-                {wx.stationId} {wx.stationId === 'YKDD' ? 'GUDAI-DARRI' : wx.stationName.toUpperCase()}
+                {wx.stationId} {wx.stationId === 'YKDD' ? 'GUDAI-DARRI / OOD' : wx.stationName.toUpperCase()}
               </span>
             </div>
             <div className="wx-meta">

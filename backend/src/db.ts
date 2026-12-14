@@ -9,7 +9,16 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config';
-import { distanceToGeometryKm } from './utils/geo';
+import {
+  destinationPoint,
+  distanceToGeometryKm,
+  haversineKm,
+  initialBearingDeg,
+} from './utils/geo';
+import {
+  carrierFromCallsign,
+  operatorCategoryFromCallsign,
+} from './utils/carrier';
 import type {
   AircraftRoute,
   AircraftTrackPoint,
@@ -70,6 +79,13 @@ CREATE TABLE IF NOT EXISTS aircraft (
   bearing_deg        REAL NOT NULL,
   is_inbound         INTEGER NOT NULL DEFAULT 0,
   is_stale           INTEGER NOT NULL DEFAULT 0,
+  origin_label       TEXT,
+  destination_label  TEXT,
+  origin_code        TEXT,
+  destination_code   TEXT,
+  carrier            TEXT,
+  is_on_ground       INTEGER NOT NULL DEFAULT 0,
+  is_standby         INTEGER NOT NULL DEFAULT 0,
   last_seen_at       TEXT NOT NULL,
   last_live_at       TEXT NOT NULL
 );
@@ -213,6 +229,7 @@ export function initDb(): void {
   migrateForecastColumns(database);
   migrateFireDangerColumns(database);
   migrateMovementColumns(database);
+  migrateAircraftColumns(database);
   purgeRetiredSources();
 }
 
@@ -239,6 +256,31 @@ function migrateMovementColumns(db: Database.Database): void {
   }>;
   if (!columns.some((column) => column.name === 'source')) {
     db.exec('ALTER TABLE movements ADD COLUMN source TEXT');
+  }
+}
+
+/**
+ * Additive migration for volumes created before aircraft gained route,
+ * carrier and on-ground/standby fields.
+ */
+function migrateAircraftColumns(db: Database.Database): void {
+  const columns = db.prepare('PRAGMA table_info(aircraft)').all() as Array<{
+    name: string;
+  }>;
+  const existing = new Set(columns.map((column) => column.name));
+  const additions: Array<[string, string]> = [
+    ['origin_label', 'TEXT'],
+    ['destination_label', 'TEXT'],
+    ['origin_code', 'TEXT'],
+    ['destination_code', 'TEXT'],
+    ['carrier', 'TEXT'],
+    ['is_on_ground', 'INTEGER NOT NULL DEFAULT 0'],
+    ['is_standby', 'INTEGER NOT NULL DEFAULT 0'],
+  ];
+  for (const [name, type] of additions) {
+    if (!existing.has(name)) {
+      db.exec(`ALTER TABLE aircraft ADD COLUMN ${name} ${type}`);
+    }
   }
 }
 
@@ -409,6 +451,13 @@ interface AircraftRow {
   bearing_deg: number;
   is_inbound: number;
   is_stale: number;
+  origin_label: string | null;
+  destination_label: string | null;
+  origin_code: string | null;
+  destination_code: string | null;
+  carrier: string | null;
+  is_on_ground: number;
+  is_standby: number;
   last_seen_at: string;
 }
 
@@ -421,6 +470,7 @@ function mapAircraft(
     callsign: row.callsign,
     ...(row.registration ? { registration: row.registration } : {}),
     ...(row.aircraft_type ? { aircraftType: row.aircraft_type } : {}),
+    ...(row.carrier ? { carrier: row.carrier } : {}),
     operatorCategory: row.operator_category,
     isPriorityRescue: row.is_priority_rescue === 1,
     lat: row.lat,
@@ -432,6 +482,12 @@ function mapAircraft(
     distanceToYkddKm: Math.round(row.distance_km * 10) / 10,
     bearingToYkddDeg: Math.round(row.bearing_deg * 10) / 10,
     isInboundToYkdd: row.is_inbound === 1,
+    ...(row.origin_label ? { originLabel: row.origin_label } : {}),
+    ...(row.destination_label ? { destinationLabel: row.destination_label } : {}),
+    ...(row.origin_code ? { originCode: row.origin_code } : {}),
+    ...(row.destination_code ? { destinationCode: row.destination_code } : {}),
+    isOnGround: row.is_on_ground === 1,
+    isStandby: row.is_standby === 1,
     isStaleLastKnown: row.is_stale === 1,
     trail,
     lastSeenAt: row.last_seen_at,
@@ -442,11 +498,15 @@ const UPSERT_AIRCRAFT_SQL = `
 INSERT INTO aircraft (
   icao24, callsign, registration, aircraft_type, operator_category,
   is_priority_rescue, lat, lon, altitude_ft, ground_speed_kt, vertical_rate_fpm,
-  heading_deg, distance_km, bearing_deg, is_inbound, is_stale, last_seen_at, last_live_at
+  heading_deg, distance_km, bearing_deg, is_inbound, is_stale,
+  origin_label, destination_label, origin_code, destination_code, carrier,
+  is_on_ground, is_standby, last_seen_at, last_live_at
 ) VALUES (
   @icao24, @callsign, @registration, @aircraftType, @operatorCategory,
   @isPriorityRescue, @lat, @lon, @altitudeFt, @groundSpeedKt, @verticalRateFpm,
-  @headingDeg, @distanceKm, @bearingDeg, @isInbound, @isStale, @lastSeenAt, @lastSeenAt
+  @headingDeg, @distanceKm, @bearingDeg, @isInbound, @isStale,
+  @originLabel, @destinationLabel, @originCode, @destinationCode, @carrier,
+  @isOnGround, @isStandby, @lastSeenAt, @lastSeenAt
 )
 ON CONFLICT(icao24) DO UPDATE SET
   callsign           = excluded.callsign,
@@ -464,6 +524,13 @@ ON CONFLICT(icao24) DO UPDATE SET
   bearing_deg        = excluded.bearing_deg,
   is_inbound         = excluded.is_inbound,
   is_stale           = excluded.is_stale,
+  origin_label       = excluded.origin_label,
+  destination_label  = excluded.destination_label,
+  origin_code        = excluded.origin_code,
+  destination_code   = excluded.destination_code,
+  carrier            = excluded.carrier,
+  is_on_ground       = excluded.is_on_ground,
+  is_standby         = excluded.is_standby,
   last_seen_at       = excluded.last_seen_at,
   last_live_at       = MAX(aircraft.last_live_at, excluded.last_live_at)
 `;
@@ -521,6 +588,13 @@ export function syncAircraft(live: RescueAircraft[], pollStartedAt: string): num
         bearingDeg: ac.bearingToYkddDeg,
         isInbound: ac.isInboundToYkdd ? 1 : 0,
         isStale: ac.isStaleLastKnown ? 1 : 0,
+        originLabel: ac.originLabel ?? null,
+        destinationLabel: ac.destinationLabel ?? null,
+        originCode: ac.originCode ?? null,
+        destinationCode: ac.destinationCode ?? null,
+        carrier: ac.carrier ?? null,
+        isOnGround: ac.isOnGround ? 1 : 0,
+        isStandby: ac.isStandby ? 1 : 0,
         lastSeenAt: ac.lastSeenAt,
       });
       insertTrack.run({
@@ -1039,10 +1113,14 @@ function normaliseIdent(value: string): string {
   return value.toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
-function movementAirportCode(movement: AirportMovement): string {
-  if (movement.counterpartIcao) return movement.counterpartIcao;
+function movementAirportCode(movement: {
+  counterpartIcao?: string;
+  counterpartLabel: string;
+}): string {
   const labelCode = movement.counterpartLabel.match(/\(([A-Z0-9]{3,4})\)/)?.[1];
-  return labelCode ?? movement.counterpartLabel;
+  if (labelCode) return labelCode;
+  if (movement.counterpartIcao) return movement.counterpartIcao;
+  return movement.counterpartLabel;
 }
 
 function movementRoute(movement: AirportMovement): AircraftRoute {
@@ -1103,8 +1181,116 @@ export function getState(): DashboardState {
     if (!routesByIdent.has(key)) routesByIdent.set(key, movementRoute(movement));
   }
   for (const ac of aircraft) {
+    if (!ac.carrier) {
+      const carrier = carrierFromCallsign(ac.callsign);
+      if (carrier) ac.carrier = carrier;
+    }
     const route = routesByIdent.get(normaliseIdent(ac.callsign));
-    if (route) ac.route = route;
+    if (!route) continue;
+    ac.route = route;
+    if (!ac.originLabel) {
+      ac.originLabel =
+        route.direction === 'departure'
+          ? config.ykdd.icao.toUpperCase()
+          : route.counterpartLabel;
+    }
+    if (!ac.destinationLabel) {
+      ac.destinationLabel =
+        route.direction === 'departure'
+          ? route.counterpartLabel
+          : config.ykdd.icao.toUpperCase();
+    }
+    if (!ac.originCode) {
+      ac.originCode =
+        route.direction === 'departure'
+          ? config.ykdd.icao.toUpperCase()
+          : movementAirportCode({
+              counterpartIcao: route.counterpartIcao,
+              counterpartLabel: route.counterpartLabel,
+            });
+    }
+    if (!ac.destinationCode) {
+      ac.destinationCode =
+        route.direction === 'departure'
+          ? movementAirportCode({
+              counterpartIcao: route.counterpartIcao,
+              counterpartLabel: route.counterpartLabel,
+            })
+          : config.ykdd.icao.toUpperCase();
+    }
+  }
+
+  // Aircraft sitting at YKDD waiting for a published departure. The board
+  // knows the flight is due but a terrestrial receiver may not see an apron
+  // transponder, so synthesise a clearly-marked standby marker at the apron.
+  const liveIdents = new Set(aircraft.map((ac) => normaliseIdent(ac.callsign)));
+  const nowMs = Date.now();
+  let standbyCount = 0;
+  for (const movement of movements) {
+    if (standbyCount >= 4) break;
+    if (movement.direction !== 'departure') continue;
+    if (movement.source === 'adsb') continue;
+    if (movement.status !== 'scheduled' && movement.status !== 'enroute') continue;
+    const identKey = normaliseIdent(movement.ident);
+    if (!identKey || liveIdents.has(identKey)) continue;
+    const scheduledMs = Date.parse(movement.scheduledAt);
+    if (!Number.isFinite(scheduledMs)) continue;
+    if (
+      scheduledMs < nowMs - 30 * 60_000 ||
+      scheduledMs > nowMs + 8 * 3_600_000
+    ) {
+      continue;
+    }
+
+    const seed = [...identKey].reduce(
+      (sum, char) => sum + char.charCodeAt(0),
+      0
+    );
+    const parkingBearing = 30 + ((seed * 47) % 300);
+    const parkingSpot = destinationPoint(
+      config.ykdd,
+      parkingBearing,
+      0.09 + (seed % 4) * 0.02
+    );
+    const distanceKm = haversineKm(config.ykdd, parkingSpot);
+    const route = movementRoute(movement);
+    const operatorCategory = operatorCategoryFromCallsign(movement.ident);
+    const carrier = carrierFromCallsign(movement.ident);
+    const counterpartCode = movementAirportCode(movement);
+
+    aircraft.push({
+      icao24: `standby-${identKey.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+      callsign: movement.ident,
+      ...(movement.aircraftType ? { aircraftType: movement.aircraftType } : {}),
+      ...(carrier ? { carrier } : {}),
+      operatorCategory,
+      isPriorityRescue:
+        operatorCategory === 'rfds' ||
+        operatorCategory === 'rescue_heli' ||
+        operatorCategory === 'dfes_air',
+      lat: Number(parkingSpot.lat.toFixed(5)),
+      lon: Number(parkingSpot.lon.toFixed(5)),
+      altitudeFt: 0,
+      groundSpeedKt: 0,
+      verticalRateFpm: null,
+      headingDeg: null,
+      distanceToYkddKm: Math.round(distanceKm * 10) / 10,
+      bearingToYkddDeg:
+        Math.round(initialBearingDeg(parkingSpot, config.ykdd) * 10) / 10,
+      isInboundToYkdd: false,
+      route,
+      originLabel: config.ykdd.icao.toUpperCase(),
+      destinationLabel: route.counterpartLabel,
+      originCode: config.ykdd.icao.toUpperCase(),
+      destinationCode: counterpartCode,
+      isOnGround: true,
+      isStandby: true,
+      isStaleLastKnown: false,
+      trail: [],
+      lastSeenAt: movement.updatedAt,
+    });
+    liveIdents.add(identKey);
+    standbyCount += 1;
   }
 
   const weather = (

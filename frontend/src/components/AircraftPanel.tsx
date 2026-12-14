@@ -40,6 +40,7 @@ export function AircraftPanel({ aircraft, selectedId, onSelect }: AircraftPanelP
   });
   const rescueCount = aircraft.filter((a) => a.isPriorityRescue).length;
   const inboundCount = aircraft.filter((a) => a.isInboundToYkdd).length;
+  const standbyCount = aircraft.filter((a) => a.isStandby).length;
 
   return (
     <section className="panel-block aircraft-panel">
@@ -51,6 +52,7 @@ export function AircraftPanel({ aircraft, selectedId, onSelect }: AircraftPanelP
         <div className="panel-stats">
           <span className="stat stat-rescue">{rescueCount} RESCUE</span>
           <span className="stat stat-inbound">{inboundCount} INBOUND</span>
+          {standbyCount > 0 && <span className="stat stat-standby">{standbyCount} STANDBY</span>}
         </div>
       </div>
 
@@ -68,6 +70,7 @@ export function AircraftPanel({ aircraft, selectedId, onSelect }: AircraftPanelP
               ac.isPriorityRescue ? 'is-rescue' : '',
               ac.isInboundToYkdd ? 'is-inbound' : '',
               ac.isStaleLastKnown ? 'is-stale' : '',
+              ac.isStandby ? 'is-standby' : '',
               selected ? 'is-selected' : '',
             ]
               .filter(Boolean)
@@ -93,6 +96,10 @@ export function AircraftPanel({ aircraft, selectedId, onSelect }: AircraftPanelP
                   <div className="ac-row-title">
                     <span className="callsign">{ac.callsign}</span>
                     {ac.isPriorityRescue && <span className="badge badge-rescue">RESCUE</span>}
+                    {ac.isStandby && <span className="badge badge-standby">STANDBY</span>}
+                    {!ac.isStandby && ac.isOnGround && (
+                      <span className="badge badge-standby">ON GROUND</span>
+                    )}
                     {ac.isInboundToYkdd && <span className="badge badge-inbound">INBOUND</span>}
                     {ac.isStaleLastKnown && (
                       <span className="badge badge-stale">LAST KNOWN</span>
@@ -103,7 +110,15 @@ export function AircraftPanel({ aircraft, selectedId, onSelect }: AircraftPanelP
                     <span className="dot-sep">·</span>
                     <span>{ac.registration ?? ac.icao24.toUpperCase()}</span>
                     <span className="dot-sep">·</span>
-                    <span>{OPERATOR_LABEL[ac.operatorCategory]}</span>
+                    <span>{ac.carrier ?? OPERATOR_LABEL[ac.operatorCategory]}</span>
+                    {(ac.originCode || ac.destinationCode) && (
+                      <>
+                        <span className="dot-sep">·</span>
+                        <span>
+                          {ac.originCode ?? '—'} → {ac.destinationCode ?? '—'}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
 

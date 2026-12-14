@@ -64,6 +64,8 @@ function AircraftDetail({ aircraft, now }: { aircraft: RescueAircraft; now: numb
       <div className="drawer-badges">
         <span className="badge badge-op">{OPERATOR_LABEL[aircraft.operatorCategory]}</span>
         {aircraft.isPriorityRescue && <span className="badge badge-rescue">PRIORITY RESCUE</span>}
+        {aircraft.isStandby && <span className="badge badge-standby">STANDBY AT YKDD</span>}
+        {!aircraft.isStandby && aircraft.isOnGround && <span className="badge badge-standby">ON GROUND</span>}
         {aircraft.isInboundToYkdd && <span className="badge badge-inbound">INBOUND YKDD</span>}
         {aircraft.isStaleLastKnown && <span className="badge badge-stale">LAST KNOWN</span>}
       </div>
@@ -81,17 +83,16 @@ function AircraftDetail({ aircraft, now }: { aircraft: RescueAircraft; now: numb
 
       <Rows
         rows={[
-          ...(aircraft.route
-            ? [['ROUTE', aircraft.route.label] as [string, string]]
-            : []),
+          ['CARRIER', aircraft.carrier ?? '—'],
+          ['DEPARTURE', aircraft.originLabel ?? '—'],
+          ['DESTINATION', aircraft.destinationLabel ?? '—'],
           ...(aircraft.route
             ? [[
-                'SCHEDULED',
-                aircraft.route.direction === 'departure'
-                  ? `DEPARTURE · ${aircraft.route.counterpartLabel}`
-                  : `ARRIVAL · ${aircraft.route.counterpartLabel}`,
+                'SCHEDULE',
+                `${aircraft.route.label} · ${aircraft.route.direction === 'departure' ? 'DEPARTURE' : 'ARRIVAL'}`,
               ] as [string, string]]
             : []),
+          ['STATUS', aircraft.isStandby ? 'STANDBY AT YKDD' : aircraft.isOnGround ? 'ON GROUND' : 'AIRBORNE'],
           ['ALTITUDE', fmtAlt(aircraft.altitudeFt)],
           ['GROUND SPEED', fmtKt(aircraft.groundSpeedKt)],
           ['VERTICAL RATE', `${trendGlyph(aircraft.verticalRateFpm)} ${fmtFpm(aircraft.verticalRateFpm)}`],

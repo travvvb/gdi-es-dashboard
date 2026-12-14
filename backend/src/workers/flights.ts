@@ -24,6 +24,7 @@ import {
   haversineKm,
   initialBearingDeg,
 } from '../utils/geo';
+import { carrierFromCallsign } from '../utils/carrier';
 import { errorMessage, fetchJson } from '../utils/http';
 import {
   FlightAwareFlight,
@@ -109,6 +110,23 @@ function num(value: unknown): number | null {
     return Number.isFinite(parsed) ? parsed : null;
   }
   return null;
+}
+
+/** Airport code for map tags; FlightAware only exposes the ICAO code. */
+function airportCode(icaoRaw?: string): string | undefined {
+  const icao = icaoRaw?.trim().toUpperCase();
+  return icao || undefined;
+}
+
+/** Readable airport label from a FlightAware track-poll airport object. */
+function airportLabel(place?: {
+  icao?: string;
+  friendlyName?: string;
+}): string | undefined {
+  const icao = place?.icao?.trim().toUpperCase();
+  const name = place?.friendlyName?.trim();
+  if (name && icao) return name.includes(icao) ? name : `${name} (${icao})`;
+  return name || icao || undefined;
 }
 
 const RFDS_CALLSIGN = /^(FD\d|FD[A-Z]|RFDS)/;
@@ -220,12 +238,14 @@ export function parseAdsbResponse(data: AdsbResponse, seenAt = new Date()): Resc
       seenPosSec !== null && seenPosSec >= 0 && seenPosSec < 3_600
         ? new Date(seenAt.getTime() - seenPosSec * 1_000).toISOString()
         : iso;
+    const carrier = carrierFromCallsign(callsign);
 
     out.push({
       icao24,
       callsign,
       ...(registration ? { registration } : {}),
       ...(aircraftType ? { aircraftType } : {}),
+      ...(carrier ? { carrier } : {}),
       operatorCategory,
       isPriorityRescue,
       lat,
@@ -243,6 +263,8 @@ export function parseAdsbResponse(data: AdsbResponse, seenAt = new Date()): Resc
         altitudeFt,
         verticalRateFpm,
       }),
+      isOnGround: onGround,
+      isStandby: false,
       isStaleLastKnown: false,
       trail: [],
       lastSeenAt,
@@ -321,7 +343,15 @@ export function parseFlightawareFlights(
 
   for (const flight of flights) {
     if (flight.blocked) continue;
-    if ((flight.flightStatus ?? '').toLowerCase() !== 'airborne') continue;
+    const flightStatus = (flight.flightStatus ?? '').toLowerCase();
+    // Airborne tracks are the normal case. Scheduled/arrived flights can still
+    // carry a recent on-ground position, which is what exposes aircraft sitting
+    // on the YKDD apron waiting for departure.
+    const groundCandidate =
+      flightStatus === 'scheduled' ||
+      flightStatus === 'arrived' ||
+      flightStatus === 'departed';
+    if (flightStatus !== 'airborne' && !groundCandidate) continue;
 
     const points: Array<{
       lat: number;
@@ -373,49 +403,97 @@ export function parseFlightawareFlights(
       : `fa-${ident.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
 
     const bearingToYkddDeg = initialBearingDeg(position, ykdd);
+    const originIcao = flight.origin?.icao?.trim().toUpperCase() || undefined;
+    const destinationIcao =
+      flight.destination?.icao?.trim().toUpperCase() || undefined;
+    const originLabel = airportLabel(flight.origin);
+    const destinationLabel = airportLabel(flight.destination);
+    const originCode = airportCode(originIcao);
+    const destinationCode = airportCode(destinationIcao);
+
     const altitudeHundredsFt = last.alt ?? num(flight.altitude);
-    const altitudeFt =
-      altitudeHundredsFt !== null ? Math.round(altitudeHundredsFt * 100) : null;
-    const groundSpeedKt = last.gs ?? num(flight.groundspeed);
+    // A scheduled/arrived flight whose latest track point is on the ground at
+    // YKDD is sitting on the apron — show it even though it is not airborne.
+    const onGround =
+      last.alt === 0 ||
+      (groundCandidate &&
+        (last.alt ?? altitudeHundredsFt ?? 0) <= 1 &&
+        distanceKm <= GROUND_RADIUS_KM);
+    const isStandby =
+      onGround &&
+      originIcao === config.ykdd.icao.toUpperCase() &&
+      distanceKm <= GROUND_RADIUS_KM;
+
+    const altitudeFt = onGround
+      ? 0
+      : altitudeHundredsFt !== null
+        ? Math.round(altitudeHundredsFt * 100)
+        : null;
+    const groundSpeedKt = onGround
+      ? 0
+      : (last.gs ?? num(flight.groundspeed));
 
     let verticalRateFpm: number | null = null;
-    for (let i = points.length - 2; i >= 0; i -= 1) {
-      const previous = points[i];
-      if (!previous || previous.alt === null || last.alt === null) break;
-      const deltaSec = last.sec - previous.sec;
-      if (deltaSec <= 0 || deltaSec > 180) continue;
-      verticalRateFpm = Math.round(
-        ((last.alt - previous.alt) * 100 * 60) / deltaSec
-      );
-      break;
+    if (!onGround) {
+      for (let i = points.length - 2; i >= 0; i -= 1) {
+        const previous = points[i];
+        if (!previous || previous.alt === null || last.alt === null) break;
+        const deltaSec = last.sec - previous.sec;
+        if (deltaSec <= 0 || deltaSec > 180) continue;
+        verticalRateFpm = Math.round(
+          ((last.alt - previous.alt) * 100 * 60) / deltaSec
+        );
+        break;
+      }
     }
 
-    let headingDeg = num(flight.heading);
-    if (headingDeg === null && points.length >= 2) {
+    let headingDeg = onGround ? null : num(flight.heading);
+    if (!onGround && headingDeg === null && points.length >= 2) {
       const previous = points[points.length - 2];
       if (previous) {
         headingDeg = initialBearingDeg(previous, position);
       }
     }
 
-    const trail: AircraftTrackPoint[] = points
-      .filter(
-        (point) =>
-          point.sec * 1_000 >= trailCutoffMs &&
-          haversineKm(ykdd, point) <= config.flight.radiusKm
-      )
-      .slice(-20)
-      .map((point) => ({
-        lat: point.lat,
-        lon: point.lon,
-        seenAt: new Date(point.sec * 1_000).toISOString(),
-      }));
+    const ykddCode = config.ykdd.icao.toUpperCase();
+    let route: RescueAircraft['route'];
+    if (destinationIcao === ykddCode && originCode) {
+      route = {
+        direction: 'arrival',
+        ...(originIcao ? { counterpartIcao: originIcao } : {}),
+        counterpartLabel: originLabel ?? originCode,
+        label: `${originCode} → ${ykddCode}`,
+      };
+    } else if (originIcao === ykddCode && destinationCode) {
+      route = {
+        direction: 'departure',
+        ...(destinationIcao ? { counterpartIcao: destinationIcao } : {}),
+        counterpartLabel: destinationLabel ?? destinationCode,
+        label: `${ykddCode} → ${destinationCode}`,
+      };
+    }
+
+    const trail: AircraftTrackPoint[] = isStandby
+      ? []
+      : points
+          .filter(
+            (point) =>
+              point.sec * 1_000 >= trailCutoffMs &&
+              haversineKm(ykdd, point) <= config.flight.radiusKm
+          )
+          .slice(-20)
+          .map((point) => ({
+            lat: point.lat,
+            lon: point.lon,
+            seenAt: new Date(point.sec * 1_000).toISOString(),
+          }));
 
     const { operatorCategory, isPriorityRescue } = classifyOperator(
       ident,
       tail ?? '',
       ''
     );
+    const carrier = carrierFromCallsign(ident);
 
     out.push({
       icao24,
@@ -424,6 +502,7 @@ export function parseFlightawareFlights(
       ...(flight.aircraft?.type
         ? { aircraftType: flight.aircraft.type.toUpperCase() }
         : {}),
+      ...(carrier ? { carrier } : {}),
       operatorCategory,
       isPriorityRescue,
       lat: last.lat,
@@ -434,13 +513,22 @@ export function parseFlightawareFlights(
       headingDeg,
       distanceToYkddKm: Math.round(distanceKm * 10) / 10,
       bearingToYkddDeg: Math.round(bearingToYkddDeg * 10) / 10,
-      isInboundToYkdd: isInboundToYkdd({
-        distanceKm,
-        bearingToYkddDeg,
-        headingDeg,
-        altitudeFt,
-        verticalRateFpm,
-      }),
+      isInboundToYkdd: onGround
+        ? false
+        : isInboundToYkdd({
+            distanceKm,
+            bearingToYkddDeg,
+            headingDeg,
+            altitudeFt,
+            verticalRateFpm,
+          }),
+      ...(route ? { route } : {}),
+      ...(originLabel ? { originLabel } : {}),
+      ...(destinationLabel ? { destinationLabel } : {}),
+      ...(originCode ? { originCode } : {}),
+      ...(destinationCode ? { destinationCode } : {}),
+      isOnGround: onGround,
+      isStandby,
       isStaleLastKnown: false,
       trail,
       lastSeenAt: new Date(last.sec * 1_000).toISOString(),
@@ -509,6 +597,14 @@ function mergeAircraft(live: RescueAircraft[]): Map<string, RescueAircraft> {
       groundSpeedKt: newer.groundSpeedKt ?? older.groundSpeedKt,
       verticalRateFpm: newer.verticalRateFpm ?? older.verticalRateFpm,
       headingDeg: newer.headingDeg ?? older.headingDeg,
+      route: newer.route ?? older.route,
+      originLabel: newer.originLabel ?? older.originLabel,
+      destinationLabel: newer.destinationLabel ?? older.destinationLabel,
+      originCode: newer.originCode ?? older.originCode,
+      destinationCode: newer.destinationCode ?? older.destinationCode,
+      carrier: newer.carrier ?? older.carrier,
+      isOnGround: newer.isOnGround,
+      isStandby: newer.isStandby,
       // Trails are read back from aircraft_tracks after the poll.
       trail: [],
     });

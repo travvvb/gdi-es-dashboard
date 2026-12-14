@@ -1,25 +1,103 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutPanel } from './components/AboutPanel';
 import { AircraftPanel } from './components/AircraftPanel';
+import type { AcknowledgedAlert } from './components/AcknowledgedAlerts';
 import { HealthFooter } from './components/HealthFooter';
 import { IncidentFeed } from './components/IncidentFeed';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { MovementsPanel } from './components/MovementsPanel';
 import { NearbyAlert } from './components/NearbyAlert';
-import type { NearbyIncident } from './components/NearbyAlert';
+import type {
+  NearbyHotspot,
+  NearbyIncident,
+} from './components/NearbyAlert';
 import { TacticalMap } from './components/TacticalMap';
 import { TopHud } from './components/TopHud';
 import { useOpsStream } from './hooks/useOpsStream';
 import {
   AIRSTRIPS,
-  ALERT_RADIUS_KM,
+  ALERT_ZONES,
   distanceToGeometryKm,
   geometryAnchor,
+  haversineKm,
   PLACES,
   WEATHER_STATIONS,
 } from './lib/geo';
+import type { AlertZone } from './lib/geo';
 import type { HotspotCluster } from './lib/hotspots';
-import type { EntityRef, FlyTarget, LayerState } from './types';
+import type { EntityRef, FlyTarget, LayerState, OpsIncident } from './types';
+
+const ACK_STORAGE_KEY = 'gddd.acknowledgedAlerts.v1';
+/** Acknowledged alerts drop off the local log after 12 hours. */
+const ACK_TTL_MS = 12 * 3_600_000;
+
+function incidentAlertKey(incident: OpsIncident): string {
+  return `i:${incident.id}:${incident.severity}`;
+}
+
+function hotspotAlertKey(hotspot: HotspotCluster): string {
+  return `h:${hotspot.lat.toFixed(2)}:${hotspot.lon.toFixed(2)}`;
+}
+
+function isAcknowledgedAlert(value: unknown): value is AcknowledgedAlert {
+  if (!value || typeof value !== 'object') return false;
+  const entry = value as Partial<AcknowledgedAlert>;
+  return (
+    typeof entry.key === 'string' &&
+    (entry.kind === 'incident' || entry.kind === 'hotspot') &&
+    typeof entry.title === 'string' &&
+    typeof entry.detail === 'string' &&
+    typeof entry.km === 'number' &&
+    (entry.severity === null ||
+      entry.severity === 'info' ||
+      entry.severity === 'advisory' ||
+      entry.severity === 'watch' ||
+      entry.severity === 'emergency') &&
+    (entry.incidentId === undefined || typeof entry.incidentId === 'string') &&
+    typeof entry.ackedAt === 'string' &&
+    !Number.isNaN(Date.parse(entry.ackedAt))
+  );
+}
+
+function loadAcknowledgedAlerts(): AcknowledgedAlert[] {
+  try {
+    const raw = window.localStorage.getItem(ACK_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const cutoff = Date.now() - ACK_TTL_MS;
+    return parsed
+      .filter(isAcknowledgedAlert)
+      .filter((entry) => Date.parse(entry.ackedAt) >= cutoff)
+      .sort((a, b) => b.ackedAt.localeCompare(a.ackedAt))
+      .slice(0, 50);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Pick the most specific alert ring containing the trigger: Youngaleena's
+ * 10 km community ring or Auski's 20 km roadhouse ring take precedence over
+ * the broad 60 km YKDD operational ring.
+ */
+function matchAlertZone(
+  candidates: Array<{ zone: AlertZone; km: number }>
+): { zone: AlertZone; km: number } | null {
+  let best: { zone: AlertZone; km: number } | null = null;
+  for (const candidate of candidates) {
+    if (candidate.km > candidate.zone.radiusKm) continue;
+    if (
+      !best ||
+      candidate.zone.radiusKm < best.zone.radiusKm ||
+      (candidate.zone.radiusKm === best.zone.radiusKm &&
+        candidate.km < best.km)
+    ) {
+      best = candidate;
+    }
+  }
+  return best;
+}
 
 /** Three short tones; created lazily after a user gesture unlocks audio. */
 function playAlertTone(ctx: AudioContext): void {
@@ -42,13 +120,17 @@ function playAlertTone(ctx: AudioContext): void {
 }
 
 export default function App() {
-  const { state, connected, error } = useOpsStream();
+  const { state, connected, error, refresh } = useOpsStream();
   const [selection, setSelection] = useState<EntityRef | null>(null);
   const [flyTarget, setFlyTarget] = useState<FlyTarget | null>(null);
+  const [recenterNonce, setRecenterNonce] = useState(0);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [hotspots, setHotspots] = useState<HotspotCluster[]>([]);
   const [soundOn, setSoundOn] = useState(false);
-  const [dismissedAlert, setDismissedAlert] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [acknowledged, setAcknowledged] = useState<AcknowledgedAlert[]>(
+    loadAcknowledgedAlerts
+  );
   const audioCtxRef = useRef<AudioContext | null>(null);
   const lastAlertRef = useRef('');
   const [layers, setLayers] = useState<LayerState>({
@@ -64,11 +146,31 @@ export default function App() {
     traffic: 'all',
   });
 
-  /* Refresh the whole view hourly so a wall display never drifts. */
+  /* Persist acknowledgements so a manual refresh keeps the local log. */
   useEffect(() => {
-    const timer = window.setInterval(() => window.location.reload(), 3_600_000);
+    try {
+      window.localStorage.setItem(ACK_STORAGE_KEY, JSON.stringify(acknowledged));
+    } catch {
+      /* storage may be unavailable in private mode — keep in memory only */
+    }
+  }, [acknowledged]);
+
+  /* Drop acknowledgements that have aged out while the page stays open. */
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const cutoff = Date.now() - ACK_TTL_MS;
+      setAcknowledged((current) => {
+        const next = current.filter((entry) => Date.parse(entry.ackedAt) >= cutoff);
+        return next.length === current.length ? current : next;
+      });
+    }, 5 * 60_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  const handleRefresh = useCallback(() => {
+    setRefreshing(true);
+    void refresh().finally(() => setRefreshing(false));
+  }, [refresh]);
 
   const toggleSound = useCallback(() => {
     setSoundOn((current) => {
@@ -88,47 +190,137 @@ export default function App() {
 
   const nearbyIncidents = useMemo<NearbyIncident[]>(() => {
     if (!state) return [];
-    return state.incidents
-      .filter((incident) => incident.source === 'emergency_wa')
-      .map((incident) => ({
-        incident,
-        km: distanceToGeometryKm(incident.geometry),
-      }))
-      .filter(
-        (entry): entry is NearbyIncident =>
-          entry.km !== null && entry.km <= ALERT_RADIUS_KM
-      )
-      .sort((a, b) => a.km - b.km);
+    const out: NearbyIncident[] = [];
+    for (const incident of state.incidents) {
+      if (incident.source !== 'emergency_wa') continue;
+      const match = matchAlertZone(
+        ALERT_ZONES.map((zone) => ({
+          zone,
+          km: distanceToGeometryKm(incident.geometry, zone) ?? Number.POSITIVE_INFINITY,
+        }))
+      );
+      if (!match) continue;
+      out.push({ incident, km: match.km, zone: match.zone });
+    }
+    return out.sort((a, b) => a.km - b.km);
   }, [state]);
 
-  const nearbyHotspots = useMemo(
-    () => hotspots.filter((hotspot) => hotspot.km <= ALERT_RADIUS_KM),
-    [hotspots]
+  const nearbyHotspots = useMemo<NearbyHotspot[]>(() => {
+    const out: NearbyHotspot[] = [];
+    for (const hotspot of hotspots) {
+      const match = matchAlertZone(
+        ALERT_ZONES.map((zone) => ({
+          zone,
+          km: haversineKm(zone, hotspot),
+        }))
+      );
+      if (!match) continue;
+      out.push({ ...hotspot, km: match.km, zone: match.zone });
+    }
+    return out.sort((a, b) => a.km - b.km);
+  }, [hotspots]);
+
+  const acknowledgedKeys = useMemo(
+    () => new Set(acknowledged.map((entry) => entry.key)),
+    [acknowledged]
   );
 
-  const alertSignature = useMemo(
+  const pendingIncidents = useMemo(
     () =>
-      [
-        ...nearbyIncidents.map(
-          ({ incident }) => `i:${incident.id}:${incident.severity}`
-        ),
-        ...nearbyHotspots.map(
-          (hotspot) => `h:${hotspot.lat.toFixed(2)}:${hotspot.lon.toFixed(2)}`
-        ),
-      ].join('|'),
+      nearbyIncidents.filter(
+        ({ incident }) => !acknowledgedKeys.has(incidentAlertKey(incident))
+      ),
+    [nearbyIncidents, acknowledgedKeys]
+  );
+
+  const pendingHotspots = useMemo(
+    () =>
+      nearbyHotspots.filter(
+        (hotspot) => !acknowledgedKeys.has(hotspotAlertKey(hotspot))
+      ),
+    [nearbyHotspots, acknowledgedKeys]
+  );
+
+  const activeAlertKeys = useMemo(
+    () =>
+      new Set([
+        ...nearbyIncidents.map(({ incident }) => incidentAlertKey(incident)),
+        ...nearbyHotspots.map((hotspot) => hotspotAlertKey(hotspot)),
+      ]),
     [nearbyIncidents, nearbyHotspots]
   );
 
+  const pendingSignature = useMemo(
+    () =>
+      [
+        ...pendingIncidents.map(
+          ({ incident, zone }) => `${zone.id}:${incidentAlertKey(incident)}`
+        ),
+        ...pendingHotspots.map(
+          (hotspot) => `${hotspot.zone.id}:${hotspotAlertKey(hotspot)}`
+        ),
+      ].join('|'),
+    [pendingIncidents, pendingHotspots]
+  );
+
+  const acknowledgeAlerts = useCallback(
+    (zoneId: string) => {
+      const zoneIncidents = pendingIncidents.filter(
+        ({ zone }) => zone.id === zoneId
+      );
+      const zoneHotspots = pendingHotspots.filter(
+        ({ zone }) => zone.id === zoneId
+      );
+      if (zoneIncidents.length === 0 && zoneHotspots.length === 0) return;
+      const ackedAt = new Date().toISOString();
+      const entries: AcknowledgedAlert[] = [
+        ...zoneIncidents.map(({ incident, km, zone }) => ({
+          key: incidentAlertKey(incident),
+          kind: 'incident' as const,
+          title: incident.title,
+          detail: `${incident.locationLabel} · ${incident.severity.toUpperCase()} · ${zone.short}`,
+          km,
+          severity: incident.severity,
+          incidentId: incident.id,
+          ackedAt,
+        })),
+        ...zoneHotspots.map((hotspot) => ({
+          key: hotspotAlertKey(hotspot),
+          kind: 'hotspot' as const,
+          title: 'Bushfire hotspot',
+          detail: `MYFIREWATCH 72H · ${hotspot.zone.short}`,
+          km: hotspot.km,
+          severity: null,
+          ackedAt,
+        })),
+      ];
+      setAcknowledged((current) => {
+        const byKey = new Map(current.map((entry) => [entry.key, entry]));
+        for (const entry of entries) byKey.set(entry.key, entry);
+        return [...byKey.values()]
+          .sort((a, b) => b.ackedAt.localeCompare(a.ackedAt))
+          .slice(0, 50);
+      });
+    },
+    [pendingIncidents, pendingHotspots]
+  );
+
+  const removeAcknowledged = useCallback((key: string) => {
+    setAcknowledged((current) => current.filter((entry) => entry.key !== key));
+  }, []);
+
+  const clearAcknowledged = useCallback(() => setAcknowledged([]), []);
+
   useEffect(() => {
-    if (!alertSignature) {
+    if (!pendingSignature) {
       lastAlertRef.current = '';
       return;
     }
     const ctx = audioCtxRef.current;
-    if (!soundOn || !ctx || alertSignature === lastAlertRef.current) return;
-    lastAlertRef.current = alertSignature;
+    if (!soundOn || !ctx || pendingSignature === lastAlertRef.current) return;
+    lastAlertRef.current = pendingSignature;
     playAlertTone(ctx);
-  }, [alertSignature, soundOn]);
+  }, [pendingSignature, soundOn]);
 
   const patchLayers = useCallback((patch: Partial<LayerState>) => {
     setLayers((current) => ({ ...current, ...patch }));
@@ -178,20 +370,35 @@ export default function App() {
     [state]
   );
 
+  const clearSelection = useCallback(() => {
+    setSelection(null);
+    // Returning to the default picture after closing a selection keeps the
+    // operator oriented to the 80 km operating ring.
+    setRecenterNonce((current) => current + 1);
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSelection(null);
+      if (event.key === 'Escape' && selection) clearSelection();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [selection, clearSelection]);
 
   const selectedAircraftId = selection?.kind === 'aircraft' ? selection.id : null;
   const selectedIncidentId = selection?.kind === 'incident' ? selection.id : null;
 
   return (
     <div className="app">
-      <TopHud state={state} connected={connected} onOpenAbout={() => setAboutOpen(true)} />
+      <TopHud
+        state={state}
+        connected={connected}
+        soundOn={soundOn}
+        onToggleSound={toggleSound}
+        refreshing={refreshing}
+        onRefresh={handleRefresh}
+        onOpenAbout={() => setAboutOpen(true)}
+      />
 
       <div className="workspace">
         <aside className="left-panel">
@@ -217,20 +424,23 @@ export default function App() {
             layers={layers}
             selection={selection}
             flyTarget={flyTarget}
+            recenterNonce={recenterNonce}
             onSelect={focusEntity}
-            onClearSelection={() => setSelection(null)}
+            onClearSelection={clearSelection}
             onLayersChange={patchLayers}
             onHotspots={setHotspots}
+            acknowledged={acknowledged}
+            acknowledgedActiveKeys={activeAlertKeys}
+            onRemoveAcknowledged={removeAcknowledged}
+            onClearAcknowledged={clearAcknowledged}
           />
 
-          {alertSignature && alertSignature !== dismissedAlert && (
+          {pendingIncidents.length + pendingHotspots.length > 0 && (
             <NearbyAlert
-              incidents={nearbyIncidents}
-              hotspots={nearbyHotspots}
-              soundOn={soundOn}
-              onToggleSound={toggleSound}
+              incidents={pendingIncidents}
+              hotspots={pendingHotspots}
               onSelectIncident={(id) => focusEntity({ kind: 'incident', id })}
-              onDismiss={() => setDismissedAlert(alertSignature)}
+              onAcknowledgeZone={acknowledgeAlerts}
             />
           )}
 
@@ -248,7 +458,7 @@ export default function App() {
         <InspectorDrawer
           state={state}
           selection={selection}
-          onClose={() => setSelection(null)}
+          onClose={clearSelection}
         />
       </div>
 

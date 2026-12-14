@@ -1,7 +1,7 @@
 /**
  * MOCK_MODE seed + simulator.
  *
- * Gives Dockhand/Cloudflare reviewers a fully populated, moving Pilbara picture
+ * Gives reviewers a fully populated, moving Pilbara picture
  * without touching upstream feeds. Real workers are not started in this mode.
  */
 import { config } from './config';
@@ -174,6 +174,8 @@ interface SimAircraft {
     | 'bearingToYkddDeg'
     | 'isInboundToYkdd'
     | 'isStaleLastKnown'
+    | 'isOnGround'
+    | 'isStandby'
     | 'trail'
     | 'lastSeenAt'
   >;
@@ -187,6 +189,11 @@ const RFDS_BASE: SimAircraft['base'] = {
   aircraftType: 'Pilatus PC-12/47E',
   operatorCategory: 'rfds',
   isPriorityRescue: true,
+  carrier: 'RFDS',
+  originLabel: 'Newman Airport (YNWN)',
+  destinationLabel: 'Gudai-Darri (YKDD)',
+  originCode: 'YNWN',
+  destinationCode: 'YKDD',
 };
 
 const HELI_BASE: SimAircraft['base'] = {
@@ -196,6 +203,11 @@ const HELI_BASE: SimAircraft['base'] = {
   aircraftType: 'AW139',
   operatorCategory: 'rescue_heli',
   isPriorityRescue: true,
+  carrier: 'RESCUE',
+  originLabel: 'Newman Airport (YNWN)',
+  destinationLabel: 'Gudai-Darri (YKDD)',
+  originCode: 'YNWN',
+  destinationCode: 'YKDD',
 };
 
 const FOKKER_BASE: SimAircraft['base'] = {
@@ -205,6 +217,11 @@ const FOKKER_BASE: SimAircraft['base'] = {
   aircraftType: 'Fokker 100',
   operatorCategory: 'commercial_fifo',
   isPriorityRescue: false,
+  carrier: 'NETWORK',
+  originLabel: 'Gudai-Darri (YKDD)',
+  destinationLabel: 'Perth Intl (PER)',
+  originCode: 'YKDD',
+  destinationCode: 'PER',
   route: {
     direction: 'departure',
     counterpartIcao: 'YPPH',
@@ -220,11 +237,36 @@ const STALE_BASE: SimAircraft['base'] = {
   aircraftType: 'Fokker 100',
   operatorCategory: 'commercial_fifo',
   isPriorityRescue: false,
+  carrier: 'NETWORK',
+  originLabel: 'Perth Intl (PER)',
+  destinationLabel: 'Gudai-Darri (YKDD)',
+  originCode: 'PER',
+  destinationCode: 'YKDD',
   route: {
     direction: 'arrival',
     counterpartIcao: 'YPPH',
     counterpartLabel: 'Perth Intl (PER)',
     label: 'PER → YKDD',
+  },
+};
+
+const STANDBY_BASE: SimAircraft['base'] = {
+  icao24: 'standby-nwk820',
+  callsign: 'NWK820',
+  registration: 'VH-NQZ',
+  aircraftType: 'Fokker 100',
+  operatorCategory: 'commercial_fifo',
+  isPriorityRescue: false,
+  carrier: 'NETWORK',
+  originLabel: 'Gudai-Darri (YKDD)',
+  destinationLabel: 'Perth Intl (PER)',
+  originCode: 'YKDD',
+  destinationCode: 'PER',
+  route: {
+    direction: 'departure',
+    counterpartIcao: 'YPPH',
+    counterpartLabel: 'Perth Intl (PER)',
+    label: 'YKDD → PER',
   },
 };
 
@@ -276,6 +318,8 @@ function finalise(
     distanceToYkddKm: Math.round(distance * 10) / 10,
     bearingToYkddDeg: Math.round(bearing * 10) / 10,
     isInboundToYkdd: inbound,
+    isOnGround: altitudeFt === 0,
+    isStandby: altitudeFt === 0,
     isStaleLastKnown: stale,
     trail,
     lastSeenAt: seenAt.toISOString(),
@@ -314,6 +358,16 @@ function buildMockAircraft(seenAt: Date): RescueAircraft[] {
     finalise(HELI_BASE, heliSim.pos, heliSim.altFt, 128, 0, heliBearing, seenAt, false),
     finalise(FOKKER_BASE, fokkerSim.pos, fokkerSim.altFt, 290, 2_640, 123, seenAt, false),
     finalise(STALE_BASE, staleSim, 4_500, 105, 0, 240, staleSeenAt, true),
+    finalise(
+      STANDBY_BASE,
+      destinationPoint(ykdd, 42, 0.12),
+      0,
+      0,
+      0,
+      null,
+      seenAt,
+      false
+    ),
   ];
 }
 
@@ -462,6 +516,18 @@ function buildMockMovements(): AirportMovement[] {
       updatedAt: stamp,
     },
     {
+      id: 'NWK820-departure-mock',
+      ident: 'NWK820',
+      direction: 'departure',
+      aircraftType: 'F100',
+      counterpartIcao: 'YPPH',
+      counterpartLabel: 'Perth Intl (PER)',
+      scheduledAt: at(125),
+      status: 'scheduled',
+      url: 'https://www.flightaware.com/live/airport/YKDD',
+      updatedAt: stamp,
+    },
+    {
       id: 'NWK274-arrival-mock',
       ident: 'NWK274',
       direction: 'arrival',
@@ -499,7 +565,7 @@ function tick(): void {
             : feed.source === 'emergency_wa'
               ? 2
               : feed.source === 'flightaware_schedule'
-                ? 2
+                ? 3
                 : 1;
     recordFeedHealth({
       source: feed.source,

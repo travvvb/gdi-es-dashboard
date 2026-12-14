@@ -7,11 +7,15 @@ export interface LatLon {
 
 export const YKDD: LatLon = { lat: -22.5043, lon: 119.0768 };
 export const YKDD_ICAO = 'YKDD';
+/** Secondary published identifier for Gudai-Darri shown alongside YKDD. */
+export const YKDD_ALIAS = 'OOD';
 export const YKDD_RUNWAY = '12/30';
 /** Outer operational scope: nothing outside this radius is ingested or drawn. */
 export const SCOPE_RADIUS_KM = 100;
 /** Inner emphasis ring: major roads are brightened inside this radius. */
 export const HIGHLIGHT_RADIUS_KM = 80;
+/** Camera framing on first load: the 80 km range ring. */
+export const DEFAULT_VIEW_RADIUS_KM = HIGHLIGHT_RADIUS_KM;
 /** Emergency alert radius: incidents and hotspots inside this ring raise an alert. */
 export const ALERT_RADIUS_KM = 60;
 /** Range rings drawn on the tactical map, kilometres. */
@@ -20,6 +24,50 @@ export const RING_RADII_KM = [20, 40, ALERT_RADIUS_KM, HIGHLIGHT_RADIUS_KM, SCOP
 export const RUNWAY_BEARING = 123;
 /** Gudai-Darri runway is ~2.6 km sealed. */
 export const RUNWAY_LENGTH_KM = 2.6;
+
+/** Community and roadhouse anchors, shared by the map places and alert zones. */
+export const YOUNGALEENA: LatLon = { lat: -22.2985, lon: 118.5268 };
+export const AUSKI: LatLon = { lat: -22.3768, lon: 118.6904 };
+
+/**
+ * Distance rings that raise the emergency banner. YKDD uses the broad 60 km
+ * operational radius; the two remote communities get tighter local radii.
+ */
+export interface AlertZone extends LatLon {
+  id: string;
+  /** Full name used in the banner and acknowledged log. */
+  label: string;
+  /** Compact name used in chips and map labels. */
+  short: string;
+  radiusKm: number;
+}
+
+export const ALERT_ZONES: AlertZone[] = [
+  {
+    id: 'ykdd',
+    label: 'Gudai-Darri / YKDD',
+    short: 'YKDD',
+    lat: YKDD.lat,
+    lon: YKDD.lon,
+    radiusKm: ALERT_RADIUS_KM,
+  },
+  {
+    id: 'youngaleena-bunlima',
+    label: 'Youngaleena Bunlima',
+    short: 'YOUNGALEENA',
+    lat: YOUNGALEENA.lat,
+    lon: YOUNGALEENA.lon,
+    radiusKm: 10,
+  },
+  {
+    id: 'auski-roadhouse',
+    label: 'Auski Roadhouse',
+    short: 'AUSKI',
+    lat: AUSKI.lat,
+    lon: AUSKI.lon,
+    radiusKm: 20,
+  },
+];
 
 const EARTH_RADIUS_KM = 6371.0088;
 
@@ -96,9 +144,9 @@ export function circleBbox(center: LatLon, radiusKm: number, steps = 720): Bbox 
   return { west, south, east, north };
 }
 
-/** Bounding box of the outer 100 km operating ring. */
-export function scopeBbox(): Bbox {
-  return circleBbox(YKDD, SCOPE_RADIUS_KM);
+/** Bounding box of a ring around YKDD; defaults to the initial 80 km view. */
+export function scopeBbox(radiusKm: number = DEFAULT_VIEW_RADIUS_KM): Bbox {
+  return circleBbox(YKDD, radiusKm);
 }
 
 function collectPositions(value: unknown, out: Position[]): void {
@@ -293,8 +341,8 @@ const PLACE_CANDIDATES: Place[] = [
     name: 'Youngaleena Bunlima Community',
     short: 'YOUNGALEENA',
     kind: 'community',
-    lat: -22.2985,
-    lon: 118.5268,
+    lat: YOUNGALEENA.lat,
+    lon: YOUNGALEENA.lon,
     note:
       'Aboriginal community in the Mulga Downs area, north-west of YKDD and inside the 80 km ring. Treat as a sensitive community location; no operational status is published here.',
   },
@@ -303,12 +351,24 @@ const PLACE_CANDIDATES: Place[] = [
     name: 'Auski Roadhouse',
     short: 'AUSKI',
     kind: 'roadhouse',
-    lat: -22.3768,
-    lon: 118.6904,
+    lat: AUSKI.lat,
+    lon: AUSKI.lon,
     note:
       'Roadhouse and traveller services at the Fortescue River crossing on the Great Northern Highway, at the Wittenoom–Munjina Road turn-off. Useful fuel and welfare stop on the western access corridor.',
   },
   /* Minesites inside the 100 km ring, sorted by distance from YKDD. --------- */
+  {
+    id: 'gudai-darri',
+    name: 'Gudai-Darri Mine',
+    short: 'GUDAI-DARRI',
+    kind: 'mine',
+    operator: 'Rio Tinto',
+    lat: -22.54183,
+    lon: 119.036815,
+    labelSide: 'left',
+    note:
+      'Rio Tinto iron ore operation immediately south-west of YKDD. The mine airstrip is the primary FIFO gateway for the site and shares the YKDD operating area.',
+  },
   {
     id: 'christmas-creek',
     name: 'Christmas Creek Mine',

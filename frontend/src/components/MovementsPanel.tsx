@@ -1,5 +1,5 @@
 import { useNow } from '../hooks/useNow';
-import { fmtTime, timeAgo } from '../lib/format';
+import { carrierFor, fmtTime, timeAgo } from '../lib/format';
 import type { AirportMovement } from '../types';
 
 interface MovementsPanelProps {
@@ -76,10 +76,11 @@ export function MovementsPanel({ movements, windowHours }: MovementsPanelProps) 
               : movement.direction === 'arrival'
                 ? `${airportCode(movement)} → YKDD`
                 : `YKDD → ${airportCode(movement)}`;
+            const carrier = carrierFor(movement.ident);
             const time = fmtTime(new Date(movement.scheduledAt), 'Australia/Perth');
             const title = [
               `${movement.ident} · ${movement.direction.toUpperCase()}`,
-              `${movement.counterpartLabel} · ${movement.aircraftType ?? 'TYPE UNKNOWN'}`,
+              `${carrier ? `${carrier} · ` : ''}${movement.counterpartLabel} · ${movement.aircraftType ?? 'TYPE UNKNOWN'}`,
               `${time} AWST (${movement.scheduledAt})`,
               STATUS_LABEL[movement.status],
               observed ? 'OBSERVED VIA ADS-B' : 'FLIGHTAWARE SCHEDULE',
@@ -102,6 +103,7 @@ export function MovementsPanel({ movements, windowHours }: MovementsPanelProps) 
                     ) : null}
                   </div>
                   <div className="mv-route">{route}</div>
+                  {carrier && <div className="mv-route">{carrier}</div>}
                 </div>
                 <div className="mv-right">
                   <span className="mv-count">

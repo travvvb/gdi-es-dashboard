@@ -81,6 +81,23 @@ export interface RescueAircraft {
   isInboundToYkdd: boolean;
   /** Matched scheduled movement route, omitted for non-scheduled traffic. */
   route?: AircraftRoute;
+  /** Full departure aerodrome label, e.g. `Perth Intl (PER)` or `YKDD`. */
+  originLabel?: string;
+  /** Full destination aerodrome label. */
+  destinationLabel?: string;
+  /** Compact departure code for map tags, e.g. `PER`. */
+  originCode?: string;
+  /** Compact destination code for map tags, e.g. `YKDD`. */
+  destinationCode?: string;
+  /** Operator / airline display name when it can be inferred from the callsign. */
+  carrier?: string;
+  /** True while the airframe is on the ground (apron, taxiway or runway). */
+  isOnGround: boolean;
+  /**
+   * Parked at YKDD and waiting for a scheduled departure, or an aircraft
+   * reported on the ground by a feed.
+   */
+  isStandby: boolean;
   /**
    * True when the transponder has been out of contact for up to
    * FLIGHT_RETENTION_MIN minutes (default 10) inside the 100 km scope.

@@ -157,6 +157,51 @@ export const OPERATOR_LABEL: Record<OperatorCategory, string> = {
   unknown: 'UNKNOWN',
 };
 
+/** Compact carrier name from an ICAO callsign prefix (UI mirror of the backend). */
+const CARRIER_PREFIXES: Array<[string, string]> = [
+  ['QFA', 'QANTAS'],
+  ['QLK', 'QANTASLINK'],
+  ['QJE', 'QANTASLINK'],
+  ['NWK', 'NETWORK'],
+  ['VOZ', 'VIRGIN'],
+  ['UTY', 'ALLIANCE'],
+  ['RXA', 'REX'],
+  ['ANO', 'AIRNORTH'],
+  ['MAR', 'MAROO MBA'],
+  ['XMS', 'SKIPPERS'],
+  ['NVX', 'NOVO AIR'],
+  ['FIFO', 'FIFO'],
+  ['AIC', 'AIR INDIA'],
+  ['JST', 'JETSTAR'],
+  ['SIA', 'SINGAPORE'],
+  ['MAS', 'MALAYSIA'],
+  ['CPA', 'CATHAY'],
+  ['QTR', 'QATAR'],
+  ['UAE', 'EMIRATES'],
+  ['ETD', 'ETIHAD'],
+  ['THA', 'THAI'],
+  ['CSN', 'CHINA SOUTHERN'],
+  ['CES', 'CHINA EASTERN'],
+  ['CCA', 'AIR CHINA'],
+  ['RFDS', 'RFDS'],
+  ['FD', 'RFDS'],
+  ['RESQ', 'RESCUE'],
+  ['POLAIR', 'POLICE AIR'],
+  ['HELI', 'RESCUE'],
+  ['BOMBER', 'DFES AIR'],
+  ['BIRDD', 'DFES AIR'],
+  ['FIRE', 'DFES AIR'],
+  ['SCAN', 'DFES AIR'],
+];
+
+export function carrierFor(callsign: string | null | undefined): string | undefined {
+  const value = (callsign ?? '').toUpperCase().replace(/[\s-]+/g, '');
+  if (!value) return undefined;
+  return [...CARRIER_PREFIXES]
+    .sort((a, b) => b[0].length - a[0].length)
+    .find(([prefix]) => value.startsWith(prefix))?.[1];
+}
+
 /** Official WA fire danger rating colours. */
 export function fireDangerColor(rating: string | null | undefined): string {
   switch ((rating ?? '').trim().toLowerCase()) {

@@ -1,13 +1,13 @@
 # ---------------------------------------------------------------------------
-# GUDAI-DARRI // YKDD OPS
-# Self-hosted situational awareness stack for Dockhand / Docker Compose.
+# GUDAI-DARRI // YKDD / OOD OPS
+# Self-hosted situational awareness stack for Docker Compose.
 #
 #   frontend  http://<host-ip>:8085   (nginx + static bundle)
 #   backend   internal only           (Fastify API + SSE + ingest workers)
 #
-# Publish only the frontend. Cloudflare Tunnel should target
+# Publish only the frontend. A reverse proxy should target
 # http://frontend:80 over the `internal` network, or 127.0.0.1:8085 from
-# the host if cloudflared runs outside this compose project.
+# the host if it runs outside this compose project.
 # ---------------------------------------------------------------------------
 
 name: gudai-darri-ops
@@ -100,8 +100,8 @@ services:
         condition: service_healthy
     ports:
       # Headless host: published on all interfaces so the LAN can reach it at
-      # http://192.168.1.208:8085. The app has no login of its own — keep it on
-      # a trusted network, firewall 8085, and/or put Cloudflare Access in front.
+      # http://<host-ip>:8085. The app has no login of its own — keep it on
+      # a trusted network, firewall 8085, and/or put an identity-aware proxy in front.
       - "8085:80"
     networks:
       - internal

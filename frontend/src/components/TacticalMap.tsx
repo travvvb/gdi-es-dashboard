@@ -31,6 +31,7 @@ import {
   scopeBbox,
   WEATHER_STATIONS,
   YKDD,
+  YKDD_ALIAS,
   YKDD_RUNWAY,
 } from '../lib/geo';
 import type { Bbox } from '../lib/geo';
@@ -38,6 +39,8 @@ import { renderHotspotOverlay } from '../lib/hotspots';
 import type { HotspotCluster } from '../lib/hotspots';
 import { MAJOR_ROADS } from '../lib/roads';
 import { RAILWAYS } from '../lib/railways';
+import { AcknowledgedAlerts } from './AcknowledgedAlerts';
+import type { AcknowledgedAlert } from './AcknowledgedAlerts';
 import type {
   DashboardState,
   EntityRef,
@@ -50,11 +53,17 @@ interface TacticalMapProps {
   layers: LayerState;
   selection: EntityRef | null;
   flyTarget: FlyTarget | null;
+  /** Increment to return the camera to the default 80 km framing. */
+  recenterNonce: number;
   onSelect: (ref: EntityRef) => void;
   onClearSelection: () => void;
   onLayersChange: (patch: Partial<LayerState>) => void;
   /** Latest MyFireWatch hotspot clusters inside the 100 km ring. */
   onHotspots?: (clusters: HotspotCluster[]) => void;
+  acknowledged: AcknowledgedAlert[];
+  acknowledgedActiveKeys: ReadonlySet<string>;
+  onRemoveAcknowledged: (key: string) => void;
+  onClearAcknowledged: () => void;
 }
 
 const ROAD_COLOR_EXPR = [
@@ -220,10 +229,15 @@ export function TacticalMap({
   layers,
   selection,
   flyTarget,
+  recenterNonce,
   onSelect,
   onClearSelection,
   onLayersChange,
   onHotspots,
+  acknowledged,
+  acknowledgedActiveKeys,
+  onRemoveAcknowledged,
+  onClearAcknowledged,
 }: TacticalMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -455,7 +469,7 @@ export function TacticalMap({
       });
 
       /* MyFireWatch satellite hotspots (100 km scope raster) -------------- */
-      const fallbackBbox = scopeBbox();
+      const fallbackBbox = scopeBbox(SCOPE_RADIUS_KM);
       map.addSource('hotspots', {
         type: 'image',
         url: TRANSPARENT_PNG,
@@ -497,7 +511,9 @@ export function TacticalMap({
         const label = document.createElement('div');
         label.className = 'ring-label';
         label.textContent =
-          radius === ALERT_RADIUS_KM ? `${radius} KM · ALERT` : `${radius} KM`;
+          radius === ALERT_RADIUS_KM
+            ? `${radius} KM · YKDD ALERT`
+            : `${radius} KM`;
         const marker = new maplibregl.Marker({ element: label, anchor: 'center' })
           .setLngLat([spot.lon, spot.lat])
           .addTo(map);
@@ -554,7 +570,7 @@ export function TacticalMap({
       cross.className = 'site-cross';
       const siteLabel = document.createElement('span');
       siteLabel.className = 'site-label';
-      siteLabel.innerHTML = '<b>YKDD</b><em>GUDAI-DARRI</em>';
+      siteLabel.innerHTML = '<b>YKDD / OOD</b><em>GUDAI-DARRI</em>';
       site.append(cross, siteLabel);
       site.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -815,7 +831,9 @@ export function TacticalMap({
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         // Trust the backend's rendered bbox when present; the local ring bbox is
         // identical but this keeps the raster aligned if the scope ever moves.
-        const bbox = parseBbox(response.headers.get('x-scope-bbox')) ?? scopeBbox();
+        const bbox =
+          parseBbox(response.headers.get('x-scope-bbox')) ??
+          scopeBbox(SCOPE_RADIUS_KM);
         const overlay = await renderHotspotOverlay(await response.blob(), bbox);
         if (cancelled) return;
         const source = map.getSource('hotspots') as maplibregl.ImageSource | undefined;
@@ -984,29 +1002,53 @@ export function TacticalMap({
       entry.glyph.style.transform = `rotate(${ac.headingDeg ?? 0}deg)`;
       entry.callsign.textContent = ac.callsign;
       entry.meta.textContent = `${fmtAlt(ac.altitudeFt)} · ${fmtDistance(ac.distanceToYkddKm)}`;
-      const route = ac.route?.label ?? '';
+      const routeLabel =
+        ac.originCode && ac.destinationCode
+          ? `${ac.originCode} → ${ac.destinationCode}`
+          : ac.route?.label ?? '';
+      const route = ac.carrier
+        ? `${ac.carrier}${routeLabel ? ` · ${routeLabel}` : ''}`
+        : routeLabel;
       entry.route.textContent = route;
       entry.route.style.display = route ? '' : 'none';
 
       const badgeText = ac.isStaleLastKnown
         ? 'LAST KNOWN'
-        : ac.isInboundToYkdd
-          ? 'INBOUND'
-          : ac.isPriorityRescue
-            ? 'RESCUE'
-            : '';
+        : ac.isStandby
+          ? 'STANDBY'
+          : ac.isOnGround
+            ? 'ON GROUND'
+            : ac.isInboundToYkdd
+              ? 'INBOUND'
+              : ac.isPriorityRescue
+                ? 'RESCUE'
+                : '';
       entry.badge.textContent = badgeText;
       entry.badge.style.display = badgeText ? '' : 'none';
 
       entry.el.classList.toggle('is-priority', ac.isPriorityRescue);
       entry.el.classList.toggle('is-inbound', ac.isInboundToYkdd);
       entry.el.classList.toggle('is-stale', ac.isStaleLastKnown);
+      entry.el.classList.toggle('is-standby', ac.isStandby);
+      entry.el.classList.toggle('is-ground', ac.isOnGround && !ac.isStandby);
       entry.el.classList.toggle(
         'is-selected',
         selection?.kind === 'aircraft' && selection.id === ac.icao24
       );
-      entry.el.style.zIndex = String(ac.isPriorityRescue ? 30 : ac.isInboundToYkdd ? 20 : 10);
-      entry.el.title = `${ac.callsign} · ${fmtAlt(ac.altitudeFt)} · ${fmtDeg(ac.headingDeg)} ${compass(ac.headingDeg)} · ${fmtDistance(ac.distanceToYkddKm)}${route ? ` · ${route}` : ''}`;
+      entry.el.style.zIndex = String(
+        ac.isStandby || ac.isOnGround
+          ? 5
+          : ac.isPriorityRescue
+            ? 30
+            : ac.isInboundToYkdd
+              ? 20
+              : 10
+      );
+      const routeDetail =
+        ac.originLabel || ac.destinationLabel
+          ? ` · ${ac.originLabel ?? '—'} → ${ac.destinationLabel ?? '—'}`
+          : '';
+      entry.el.title = `${ac.callsign}${ac.carrier ? ` · ${ac.carrier}` : ''} · ${fmtAlt(ac.altitudeFt)} · ${fmtDeg(ac.headingDeg)} ${compass(ac.headingDeg)} · ${fmtDistance(ac.distanceToYkddKm)}${routeDetail}`;
     }
 
     for (const [id, entry] of acMarkers.current) {
@@ -1146,6 +1188,19 @@ export function TacticalMap({
 
   /* ----------------------------------- fly --------------------------------- */
 
+  const recenter = useCallback(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const box = scopeBbox();
+    map.fitBounds(
+      [
+        [box.west, box.south],
+        [box.east, box.north],
+      ],
+      { padding: 34, duration: 900, essential: true }
+    );
+  }, []);
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !flyTarget) return;
@@ -1156,6 +1211,11 @@ export function TacticalMap({
       essential: true,
     });
   }, [flyTarget]);
+
+  useEffect(() => {
+    if (recenterNonce <= 0) return;
+    recenter();
+  }, [recenterNonce, recenter]);
 
   return (
     <div className="map-shell">
@@ -1272,37 +1332,55 @@ export function TacticalMap({
         </div>
       </div>
 
-      {(measuring || measurePoints > 0) && (
-        <div className="measure-panel">
-          <div className="measure-head">
-            <span>DISTANCE</span>
-            <button
-              type="button"
-              className="measure-clear"
-              onClick={() => {
-                measuringRef.current = false;
-                setMeasuring(false);
-                clearMeasure();
-              }}
-            >
-              CLEAR
-            </button>
-          </div>
-          <div className="measure-value">
-            {measureKm.toFixed(1)} <span>KM</span>
-          </div>
-          <div className="measure-hint">
-            {measurePoints} {measurePoints === 1 ? 'POINT' : 'POINTS'} · CLICK MAP TO ADD · ESC CLEARS
-          </div>
+      <div className="map-topright">
+        <button
+          type="button"
+          className="map-recentre"
+          onClick={recenter}
+          title="Return to the default 80 km operating view"
+        >
+          ⌖ RECENTRE 80 KM
+        </button>
+        <div className="map-meta">
+          <span>YKDD / {YKDD_ALIAS} {YKDD.lat.toFixed(4)} / {YKDD.lon.toFixed(4)}</span>
+          <span className="meta-sep">|</span>
+          <span>RWY {YKDD_RUNWAY}</span>
+          <span className="meta-sep">|</span>
+          <span>SCOPE {SCOPE_RADIUS_KM} KM</span>
         </div>
-      )}
 
-      <div className="map-meta">
-        <span>YKDD {YKDD.lat.toFixed(4)} / {YKDD.lon.toFixed(4)}</span>
-        <span className="meta-sep">|</span>
-        <span>RWY {YKDD_RUNWAY}</span>
-        <span className="meta-sep">|</span>
-        <span>SCOPE {SCOPE_RADIUS_KM} KM</span>
+        {(measuring || measurePoints > 0) && (
+          <div className="measure-panel">
+            <div className="measure-head">
+              <span>DISTANCE</span>
+              <button
+                type="button"
+                className="measure-clear"
+                onClick={() => {
+                  measuringRef.current = false;
+                  setMeasuring(false);
+                  clearMeasure();
+                }}
+              >
+                CLEAR
+              </button>
+            </div>
+            <div className="measure-value">
+              {measureKm.toFixed(1)} <span>KM</span>
+            </div>
+            <div className="measure-hint">
+              {measurePoints} {measurePoints === 1 ? 'POINT' : 'POINTS'} · CLICK MAP TO ADD · ESC CLEARS
+            </div>
+          </div>
+        )}
+
+        <AcknowledgedAlerts
+          entries={acknowledged}
+          activeKeys={acknowledgedActiveKeys}
+          onSelectIncident={(id) => onSelect({ kind: 'incident', id })}
+          onRemove={onRemoveAcknowledged}
+          onClear={onClearAcknowledged}
+        />
       </div>
 
       <div className="map-legend">
@@ -1315,10 +1393,6 @@ export function TacticalMap({
         <span><i className="lg-place" />WAYPOINT</span>
         <span><i className="lg-rescue" />RESCUE</span>
         <span><i className="lg-stale" />LAST KNOWN</span>
-      </div>
-
-      <div className="map-freshness">
-        ADS-B TERRESTRIAL · 10 MIN RETENTION · MYFIREWATCH 72 H HOTSPOTS
       </div>
     </div>
   );
