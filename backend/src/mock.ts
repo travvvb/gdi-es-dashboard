@@ -101,7 +101,7 @@ function buildMockIncidents(): IncidentRecord[] {
       summary:
         'BoM warns of severe thunderstorms with damaging wind gusts to 100 km/h and heavy rainfall across the East Pilbara. Localised flash flooding possible on unsealed roads. Aviation interest: expect embedded CB, moderate turbulence below 15,000 ft and reduced visibility in heavy precipitation.',
       severity: 'watch',
-      geometry: circlePolygon({ lat: -22.1, lon: 119.6 }, 95, 96),
+      geometry: circlePolygon({ lat: -22.35, lon: 119.8 }, 30, 96),
       locationLabel: 'East Pilbara, WA',
       issuedAt: iso(140),
       updatedAt: iso(25),

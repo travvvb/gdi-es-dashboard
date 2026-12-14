@@ -130,7 +130,7 @@ const MAP_STYLE: maplibregl.StyleSpecification = {
 const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
 const TRANSPARENT_PNG =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==';
 
 type ImageCorners = [
   [number, number],
