@@ -305,6 +305,8 @@ Dockhand builds a Compose stack from a Git repository. The exact labels vary sli
 
 The app has no login of its own. Keep port `8085` on a trusted network, or front it with a TLS reverse proxy that enforces authentication (an identity-aware proxy, a VPN, or your organisation's standard gateway). Only the frontend needs to be reachable; `/api/` is proxied by nginx to the backend over the internal network.
 
+`docker-compose.yml` also ships an optional `cloudflared` service driven by `CLOUDFLARE_TUNNEL_TOKEN`. Leave the token unset to run LAN-only, or remove the service if you use a different proxy. Nothing else in the stack depends on it.
+
 Two things matter for a proxy in front of this app:
 
 - **Do not buffer SSE.** nginx is already configured with `proxy_buffering off` for `/api/stream`. Disable response buffering and caching for `/api/*` in any additional proxy.
