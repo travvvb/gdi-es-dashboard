@@ -18,7 +18,7 @@ import { ensureFeed, recordFeedHealth } from '../db';
 import { circleBbox } from '../utils/geo';
 
 export const HOTSPOTS_SOURCE = 'myfirewatch_hotspots';
-export const HOTSPOTS_LABEL = 'MyFireWatch · bushfire hotspots';
+export const HOTSPOTS_LABEL = 'MyFireWatch';
 const STALE_AFTER_MS = Math.max(900_000, config.hotspots.pollSec * 3_000);
 
 const ORIGIN_SHIFT = 20_037_508.342_789_244;

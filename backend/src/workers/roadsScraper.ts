@@ -91,7 +91,7 @@ function featureToIncident(feature: ArcGisFeature): IncidentRecord | null {
   const seeMore = asString(attributes.SeeMoreUrl);
 
   const title = truncateText(
-    `${incidentType}${location ? ` — ${location}` : road ? ` — ${road}` : ''}`,
+    `${incidentType}${location ? ` - ${location}` : road ? ` - ${road}` : ''}`,
     220
   );
   const summary = truncateText(

@@ -359,8 +359,8 @@ function apiIncident(raw: UnknownRecord): IncidentRecord | null {
   const suburbs = stringList(raw.suburbs);
   const lgas = stringList(raw.lga);
   const locationLabel = labelFrom(raw, 'East Pilbara, WA');
-  const headline = name && name !== type ? `${type} · ${name}` : type;
-  const title = truncateText(`${headline} — ${locationLabel}`, 220);
+  const headline = name && name !== type ? `${type} - ${name}` : type;
+  const title = truncateText(`${headline} - ${locationLabel}`, 220);
 
   const summaryParts = [
     status ? `Status: ${status}.` : '',
@@ -426,7 +426,7 @@ function apiWarning(raw: UnknownRecord): IncidentRecord | null {
     stringList(raw['cap-event-type'])[0] ??
     'Emergency WA warning';
   const locationLabel = labelFrom(raw, 'Pilbara, WA');
-  const title = truncateText(`${name} — ${locationLabel}`, 220);
+  const title = truncateText(`${name} - ${locationLabel}`, 220);
 
   const summary = truncateText(
     [
@@ -565,7 +565,7 @@ async function pollFeed(feed: FeedDefinition, log?: FastifyBaseLogger): Promise<
       itemCount: 0,
       staleAfterMs: STALE_AFTER_MS,
     });
-    log?.info({ source: feed.source }, 'Warning feed not configured — skipping');
+    log?.info({ source: feed.source }, 'Warning feed not configured - skipping');
     return;
   }
 

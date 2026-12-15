@@ -19,6 +19,7 @@ const SHORT_LABEL: Record<string, string> = {
   emergency_wa_fire_danger: 'FIRE DANGER',
   main_roads_wa: 'ROADS',
   flightaware_schedule: 'FLIGHTAWARE',
+  flightaware_track: 'FLIGHTAWARE',
   myfirewatch_hotspots: 'HOTSPOTS',
 };
 
@@ -69,7 +70,7 @@ export function HealthFooter({
             key={feed.source}
             className={`feed-pill st-${feed.status}`}
             title={[
-              feed.label,
+              SHORT_LABEL[feed.source] ?? feed.source,
               `STATUS ${STATUS_LABEL[feed.status] ?? feed.status.toUpperCase()}`,
               `ITEMS ${feed.itemCount}`,
               feed.lastSuccessAt ? `LAST OK ${timeAgo(feed.lastSuccessAt, now)}` : 'NO SUCCESS YET',
@@ -79,7 +80,7 @@ export function HealthFooter({
               .join(' · ')}
           >
             <i />
-            <span className="feed-name">{SHORT_LABEL[feed.source] ?? feed.label}</span>
+            <span className="feed-name">{SHORT_LABEL[feed.source] ?? feed.source}</span>
             <span className="feed-age">{timeAgo(feed.lastSuccessAt, now)}</span>
           </span>
         ))}

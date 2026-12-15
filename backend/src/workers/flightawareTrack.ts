@@ -20,7 +20,7 @@ const TOKEN_TTL_MS = 30 * 60_000;
 
 export interface FlightAwareTrackPoint {
   timestamp?: number;
-  /** [longitude, latitude] — FlightAware uses GeoJSON order here. */
+  /** [longitude, latitude] - FlightAware uses GeoJSON order here. */
   coord?: [number, number];
   /** Altitude in hundreds of feet. */
   alt?: number | null;

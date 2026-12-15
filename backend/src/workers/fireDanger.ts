@@ -17,7 +17,7 @@ import type { FireDangerRating } from '../schema';
 import { errorMessage, fetchJson } from '../utils/http';
 
 export const FIRE_DANGER_SOURCE = 'emergency_wa_fire_danger';
-export const FIRE_DANGER_LABEL = `Fire danger · ${config.fireDanger.areaName}`;
+export const FIRE_DANGER_LABEL = `Fire danger - ${config.fireDanger.areaName}`;
 const STALE_AFTER_MS = Math.max(3_600_000, config.fireDanger.pollSec * 3_000);
 /** Western Australia is UTC+8 all year (no daylight saving). */
 const AWST_OFFSET_MS = 8 * 3_600_000;

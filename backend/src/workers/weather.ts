@@ -1,5 +1,5 @@
 /**
- * Aviation weather worker — YKDD (Gudai-Darri) plus nearby Pilbara references
+ * Aviation weather worker - YKDD (Gudai-Darri) plus nearby Pilbara references
  * from aviationweather.gov, with a per-station raw METAR fallback for the
  * aerodromes AWC omits (notably YKDD).
  */
@@ -11,7 +11,7 @@ import { computeFlightCategory, metarToTelemetry } from '../utils/metar';
 import { errorMessage, fetchJson, fetchText } from '../utils/http';
 
 export const WEATHER_SOURCE = 'bom_weather';
-export const WEATHER_LABEL = 'METAR · YKDD / Pilbara';
+export const WEATHER_LABEL = 'Weather';
 const STALE_AFTER_MS = Math.max(300_000, config.weather.pollSec * 2_500);
 
 export const STATION_NAMES: Record<string, string> = {
@@ -199,7 +199,7 @@ export async function fetchStationMetar(
     }
   }
 
-  throw new Error(`No METAR fallback for ${wanted} (${errors.join(' · ')})`);
+  throw new Error(`No METAR fallback for ${wanted} (${errors.join(' | ')})`);
 }
 
 export function toTelemetry(entry: AwcMetar): WeatherTelemetry | null {

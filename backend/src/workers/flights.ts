@@ -1,5 +1,5 @@
 /**
- * ADS-B worker ΓÇö 15 s point query around YKDD, rescue/FIFO classification,
+ * ADS-B worker - 15 s point query around YKDD, rescue/FIFO classification,
  * inbound detection and the 10-minute LAST KNOWN retention rule.
  */
 import type { FastifyBaseLogger } from 'fastify';
@@ -37,9 +37,9 @@ import {
 } from './schedule';
 
 export const ADSB_SOURCE = 'adsb';
-export const ADSB_LABEL = 'ADS-B ┬╖ 3 mirrors merged';
+export const ADSB_LABEL = 'ADS-B';
 export const FA_TRACK_SOURCE = 'flightaware_track';
-export const FA_TRACK_LABEL = 'FlightAware ┬╖ live tracks';
+export const FA_TRACK_LABEL = 'FlightAware';
 const FA_STALE_AFTER_MS = Math.max(
   120_000,
   config.flight.flightawareTrackSec * 3_000
@@ -424,7 +424,7 @@ export function parseFlightawareFlights(
 
     const altitudeHundredsFt = last.alt ?? num(flight.altitude);
     // A scheduled/arrived flight whose latest track point is on the ground at
-    // YKDD is sitting on the apron ΓÇö show it even though it is not airborne.
+    // YKDD is sitting on the apron - show it even though it is not airborne.
     const onGround =
       last.alt === 0 ||
       (groundCandidate &&
@@ -682,7 +682,7 @@ export function deriveMovements(
             ident,
             direction,
             ...(ac.aircraftType ? { aircraftType: ac.aircraftType } : {}),
-            counterpartLabel: 'OBSERVED ┬╖ ADS-B',
+            counterpartLabel: 'OBSERVED - ADS-B',
             scheduledAt: observedAt,
             status: arrived ? 'arrived' : 'departed',
             source: 'adsb',
@@ -828,7 +828,7 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
     }
     log?.warn(
       { failures },
-      'ADS-B mirrors failed ΓÇö serving FlightAware tracks only'
+      'ADS-B mirrors failed - serving FlightAware tracks only'
     );
   } else {
     recordFeedHealth({
@@ -869,7 +869,7 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
               (m) => `${m.ident} ${m.direction} ${m.counterpartLabel}`
             ),
           },
-          'FlightAware unavailable ΓÇö ADS-B movement fallback recorded observations'
+          'FlightAware unavailable - ADS-B movement fallback recorded observations'
         );
       }
     } catch (err) {

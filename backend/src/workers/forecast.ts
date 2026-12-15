@@ -17,7 +17,7 @@ import type {
 import { errorMessage, fetchJson } from '../utils/http';
 
 export const FORECAST_SOURCE = 'weather_forecast';
-export const FORECAST_LABEL = 'Forecast · YKDD 4-day';
+export const FORECAST_LABEL = 'Forecast';
 const STALE_AFTER_MS = Math.max(3_600_000, config.forecast.pollSec * 3_000);
 
 interface OpenMeteoDaily {
@@ -139,7 +139,7 @@ export function parseForecast(data: unknown): WeatherForecast | null {
   if (days.length === 0) return null;
 
   return {
-    location: `${config.ykdd.icao} · ${config.ykdd.name}`,
+    location: `${config.ykdd.icao} - ${config.ykdd.name}`,
     issuedAt: new Date().toISOString(),
     source: 'Open-Meteo',
     current: parseCurrent(response?.current),

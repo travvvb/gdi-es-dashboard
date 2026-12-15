@@ -29,7 +29,7 @@ import type {
 import { errorMessage, fetchText } from '../utils/http';
 
 export const SCHEDULE_SOURCE = 'flightaware_schedule';
-export const SCHEDULE_LABEL = 'FlightAware - YKDD movements';
+export const SCHEDULE_LABEL = 'FlightAware';
 /** Feed that appears only while movements are being derived from ADS-B. */
 export const MOVEMENT_FALLBACK_SOURCE = 'adsb_movements';
 export const MOVEMENT_FALLBACK_LABEL = 'Movements - ADS-B fallback';
@@ -197,7 +197,7 @@ export function parseAirportBoard(html: string, now = new Date()): AirportMoveme
     // A valid board with no matching rows simply means no upcoming movements;
     // a page with no board tables at all means the scrape target changed.
     if (!sawBoardTable) {
-      throw new Error('No airport board tables found — FlightAware layout may have changed');
+      throw new Error('No airport board tables found - FlightAware layout may have changed');
     }
     return [];
   }
@@ -236,7 +236,7 @@ export function parseAirportBoard(html: string, now = new Date()): AirportMoveme
       direction: row.direction,
       ...(row.aircraftType ? { aircraftType: row.aircraftType } : {}),
       ...(row.counterpartIcao ? { counterpartIcao: row.counterpartIcao } : {}),
-      counterpartLabel: row.counterpartLabel || row.counterpartIcao || '—',
+      counterpartLabel: row.counterpartLabel || row.counterpartIcao || '-',
       scheduledAt: new Date(scheduledMs).toISOString(),
       status: deriveStatus(row.board, row.direction, scheduledMs, nowMs),
       url: `https://www.flightaware.com/live/flight/${row.ident}/history/${row.date}/${row.depZ}Z/${row.from}/${row.to}`,
@@ -303,7 +303,7 @@ export async function pollSchedule(log?: FastifyBaseLogger): Promise<void> {
     const removed = deleteAdsbMovements();
     removeFeedHealth(MOVEMENT_FALLBACK_SOURCE);
     if (removed > 0) {
-      log?.info({ removed }, 'Schedule recovered — removed ADS-B fallback movements');
+      log?.info({ removed }, 'Schedule recovered - removed ADS-B fallback movements');
     }
 
     log?.info(
