@@ -18,8 +18,8 @@ const SHORT_LABEL: Record<string, string> = {
   weather_forecast: 'FORECAST',
   emergency_wa_fire_danger: 'FIRE DANGER',
   main_roads_wa: 'ROADS',
-  flightaware_schedule: 'FLIGHTAWARE',
-  flightaware_track: 'FLIGHTAWARE',
+  flightaware_schedule: 'FLIGHTAWARE (SCHED)',
+  flightaware_track: 'FLIGHTAWARE (LIVE)',
   myfirewatch_hotspots: 'HOTSPOTS',
 };
 
