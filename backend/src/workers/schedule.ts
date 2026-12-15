@@ -29,10 +29,10 @@ import type {
 import { errorMessage, fetchText } from '../utils/http';
 
 export const SCHEDULE_SOURCE = 'flightaware_schedule';
-export const SCHEDULE_LABEL = 'FlightAware · YKDD movements';
+export const SCHEDULE_LABEL = 'FlightAware - YKDD movements';
 /** Feed that appears only while movements are being derived from ADS-B. */
 export const MOVEMENT_FALLBACK_SOURCE = 'adsb_movements';
-export const MOVEMENT_FALLBACK_LABEL = 'Movements · ADS-B fallback';
+export const MOVEMENT_FALLBACK_LABEL = 'Movements - ADS-B fallback';
 
 /**
  * True once a FlightAware poll has failed and no later poll has succeeded.
@@ -285,7 +285,7 @@ export async function pollSchedule(log?: FastifyBaseLogger): Promise<void> {
 
   try {
     if (html === null) {
-      throw new Error(failures.join(' · ') || 'No FlightAware endpoint configured');
+      throw new Error(failures.join(' | ') || 'No FlightAware endpoint configured');
     }
 
     const movements = parseAirportBoard(html, new Date());
