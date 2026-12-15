@@ -1239,75 +1239,11 @@ export function getState(): DashboardState {
   // Aircraft sitting at YKDD waiting for a published departure. The board
   // knows the flight is due but a terrestrial receiver may not see an apron
   // transponder, so synthesise a clearly-marked standby marker at the apron.
-  const liveIdents = new Set(aircraft.map((ac) => normaliseIdent(ac.callsign)));
-  const nowMs = Date.now();
-  let standbyCount = 0;
-  for (const movement of movements) {
-    if (standbyCount >= 4) break;
-    if (movement.direction !== 'departure') continue;
-    if (movement.source === 'adsb') continue;
-    if (movement.status !== 'scheduled' && movement.status !== 'enroute') continue;
-    const identKey = normaliseIdent(movement.ident);
-    if (!identKey || liveIdents.has(identKey)) continue;
-    const scheduledMs = Date.parse(movement.scheduledAt);
-    if (!Number.isFinite(scheduledMs)) continue;
-    if (
-      scheduledMs < nowMs - 30 * 60_000 ||
-      scheduledMs > nowMs + 8 * 3_600_000
-    ) {
-      continue;
-    }
-
-    const seed = [...identKey].reduce(
-      (sum, char) => sum + char.charCodeAt(0),
-      0
-    );
-    const parkingBearing = 30 + ((seed * 47) % 300);
-    const parkingSpot = destinationPoint(
-      config.ykdd,
-      parkingBearing,
-      0.09 + (seed % 4) * 0.02
-    );
-    const distanceKm = haversineKm(config.ykdd, parkingSpot);
-    const route = movementRoute(movement);
-    const operatorCategory = operatorCategoryFromCallsign(movement.ident);
-    const carrier = carrierFromCallsign(movement.ident);
-    const counterpartCode = movementAirportCode(movement);
-
-    aircraft.push({
-      icao24: `standby-${identKey.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-      callsign: movement.ident,
-      ...(movement.aircraftType ? { aircraftType: movement.aircraftType } : {}),
-      ...(carrier ? { carrier } : {}),
-      operatorCategory,
-      isPriorityRescue:
-        operatorCategory === 'rfds' ||
-        operatorCategory === 'rescue_heli' ||
-        operatorCategory === 'dfes_air',
-      lat: Number(parkingSpot.lat.toFixed(5)),
-      lon: Number(parkingSpot.lon.toFixed(5)),
-      altitudeFt: 0,
-      groundSpeedKt: 0,
-      verticalRateFpm: null,
-      headingDeg: null,
-      distanceToYkddKm: Math.round(distanceKm * 10) / 10,
-      bearingToYkddDeg:
-        Math.round(initialBearingDeg(parkingSpot, config.ykdd) * 10) / 10,
-      isInboundToYkdd: false,
-      route,
-      originLabel: config.ykdd.icao.toUpperCase(),
-      destinationLabel: route.counterpartLabel,
-      originCode: config.ykdd.icao.toUpperCase(),
-      destinationCode: counterpartCode,
-      isOnGround: true,
-      isStandby: true,
-      isStaleLastKnown: false,
-      trail: [],
-      lastSeenAt: movement.updatedAt,
-    });
-    liveIdents.add(identKey);
-    standbyCount += 1;
-  }
+  // NOTE: Scheduled-only departures are intentionally NOT synthesised as
+  // standby aircraft. "Standby" means physically present at YKDD, confirmed by
+  // live tracking / a confirmed on-ground arrival. A future departure schedule
+  // row (e.g. the next leg departing after an inbound lands) must not create a
+  // ghost aircraft on the apron. Scheduled services remain visible in movements.
 
   const weather = (
     stmt('SELECT * FROM weather').all() as WeatherRow[]

@@ -431,14 +431,21 @@ export function parseFlightawareFlights(
         (last.alt ?? altitudeHundredsFt ?? 0) <= 1 &&
         distanceKm <= GROUND_RADIUS_KM);
     // Standby = physically present on ground at YKDD (confirmed by recent track
-    // position/altitude). Scheduled departures alone must NOT create standby.
+    // position/altitude). Scheduled/filed departures alone must NOT create standby.
+    // Only mark standby for an arrival leg physically on the ground at YKDD.
+    // This prevents "ghost" standby from future outbound rotations (e.g. a
+    // scheduled departure before the inbound aircraft has actually arrived).
+    const ykddCode = config.ykdd.icao.toUpperCase();
     const physicallyPresentAtYkdd = onGround && distanceKm <= GROUND_RADIUS_KM;
+    const arrivedAtYkdd = destinationIcao === ykddCode;
     const isStandby =
       physicallyPresentAtYkdd &&
-      originIcao === config.ykdd.icao.toUpperCase() &&
+      arrivedAtYkdd &&
       flightStatus !== 'scheduled';
     if (isStandby) {
-      console.info('[flight.standby]', JSON.stringify({ callsign: ident, physicallyPresentAtYkdd, flightStatus, originIcao, destinationIcao, distanceKm, source: 'flightaware_track' }));
+      console.info('[flight.standby]', JSON.stringify({ callsign: ident, physicallyPresentAtYkdd, arrivedAtYkdd, flightStatus, originIcao, destinationIcao, distanceKm, source: 'flightaware_track' }));
+    } else if (physicallyPresentAtYkdd && originIcao === ykddCode && !arrivedAtYkdd) {
+      console.info('[flight.standby_suppressed]', JSON.stringify({ callsign: ident, reason: 'not_arrival_leg_at_ykdd', flightStatus, originIcao, destinationIcao, distanceKm, source: 'flightaware_track' }));
     }
 
     const altitudeFt = onGround
@@ -472,7 +479,6 @@ export function parseFlightawareFlights(
       }
     }
 
-    const ykddCode = config.ykdd.icao.toUpperCase();
     let route: RescueAircraft['route'];
     if (destinationIcao === ykddCode && originCode) {
       route = {

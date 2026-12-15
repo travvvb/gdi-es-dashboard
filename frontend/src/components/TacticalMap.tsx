@@ -833,7 +833,7 @@ export function TacticalMap({
           // 404 = mock mode / no overlay: clear any stale raster + clusters.
           if (response.status === 404) {
             const source = map.getSource('hotspots') as maplibregl.ImageSource | undefined;
-            source?.updateImage({ url: TRANSPARENT_PNG, coordinates: RING_IMAGE_COORDS });
+            source?.updateImage({ url: TRANSPARENT_PNG, coordinates: bboxCoordinates(scopeBbox(SCOPE_RADIUS_KM)) });
             hotspotsRef.current?.([]);
             console.info('[hotspots] overlay cleared (no source overlay)', { reason });
           } else {
