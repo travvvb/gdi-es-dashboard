@@ -33,6 +33,8 @@ type PollFn = (log: FastifyBaseLogger) => Promise<void>;
 
 interface PollerHandle {
   stop: () => void;
+  trigger: () => Promise<void>;
+  name: string;
 }
 
 function startPoller(
@@ -66,11 +68,34 @@ function startPoller(
     }
   };
 
+  const trigger = async (): Promise<void> => {
+    if (stopped || running) {
+      log.info({ name, running, stopped }, 'refresh skipped poller');
+      return;
+    }
+    running = true;
+    const started = Date.now();
+    try {
+      await fn(log);
+      log.info({ name, ms: Date.now() - started }, 'manual refresh poll ok');
+    } catch (err) {
+      log.error({ err, name }, 'manual refresh poll failed');
+      throw err;
+    } finally {
+      running = false;
+      // reset schedule so we don't immediately double-poll
+      if (timer) clearTimeout(timer);
+      schedule();
+    }
+  };
+
   timer = setTimeout(() => {
     void run();
   }, initialDelayMs);
 
   return {
+    name,
+    trigger,
     stop: () => {
       stopped = true;
       if (timer) clearTimeout(timer);
@@ -143,6 +168,36 @@ async function main(): Promise<void> {
   app.get('/api/state', async (_req, reply) => {
     reply.header('cache-control', 'no-store');
     return getState();
+  });
+
+  async function runManualRefresh(): Promise<{ ok: boolean; results: Array<{ name: string; ok: boolean; error?: string }>; refreshedAt: string }> {
+    if (config.mockMode) {
+      return { ok: true, results: [], refreshedAt: new Date().toISOString() };
+    }
+    const started = Date.now();
+    app.log.info({ sources: pollers.map((p) => p.name) }, 'manual refresh started');
+    const results = await Promise.all(
+      pollers.map(async (poller) => {
+        try {
+          await poller.trigger();
+          return { name: poller.name, ok: true };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          app.log.error({ err: message, source: poller.name }, 'manual refresh source failed');
+          return { name: poller.name, ok: false, error: message };
+        }
+      })
+    );
+    const ok = results.every((r) => r.ok);
+    try { pruneAll(); } catch (err) { app.log.warn({ err }, 'prune after manual refresh failed'); }
+    app.log.info({ ok, ms: Date.now() - started, results }, 'manual refresh completed');
+    return { ok, results, refreshedAt: new Date().toISOString() };
+  }
+
+  app.post('/api/refresh', async (_req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const outcome = await runManualRefresh();
+    return outcome;
   });
 
   app.get('/api/health', async (_req, reply) => {

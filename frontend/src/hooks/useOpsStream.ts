@@ -3,13 +3,20 @@ import type { DashboardState } from '../types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
 
+export interface RefreshResult {
+  ok: boolean;
+  refreshedAt: string | null;
+  error: string | null;
+  results?: Array<{ name: string; ok: boolean; error?: string }>;
+}
+
 export interface OpsStream {
   state: DashboardState | null;
   connected: boolean;
   error: string | null;
   lastEventAt: string | null;
-  /** Fetch a fresh snapshot without reloading the page or moving the camera. */
-  refresh: () => Promise<void>;
+  /** Trigger full backend refresh of all feeds, then load a fresh snapshot. */
+  refresh: () => Promise<RefreshResult>;
 }
 
 /**
@@ -50,8 +57,31 @@ export function useOpsStream(): OpsStream {
     }
   }, [apply]);
 
-  const refresh = useCallback(async (): Promise<void> => {
-    await loadSnapshot();
+  const refresh = useCallback(async (): Promise<RefreshResult> => {
+    try {
+      const res = await fetch(`${API_BASE}/api/refresh`, {
+        method: 'POST',
+        headers: { accept: 'application/json' },
+        cache: 'no-store',
+      });
+      const data = (await res.json().catch(() => ({}))) as Partial<RefreshResult> & { error?: string };
+      if (!res.ok) {
+        const message = data.error || `refresh HTTP ${res.status}`;
+        if (mountedRef.current) setError(message);
+        return { ok: false, refreshedAt: null, error: message, results: data.results };
+      }
+      await loadSnapshot();
+      return {
+        ok: data.ok !== false,
+        refreshedAt: typeof data.refreshedAt === 'string' ? data.refreshedAt : new Date().toISOString(),
+        error: data.ok === false ? 'One or more sources failed to refresh' : null,
+        results: data.results,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Refresh failed';
+      if (mountedRef.current) setError(message);
+      return { ok: false, refreshedAt: null, error: message };
+    }
   }, [loadSnapshot]);
 
   useEffect(() => {

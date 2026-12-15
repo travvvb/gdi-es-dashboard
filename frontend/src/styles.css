@@ -3479,3 +3479,29 @@ a.movement-row:hover {
     justify-content: flex-end;
   }
 }
+
+
+.hud-refresh-meta {
+  margin-left: 8px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: #9fb0c4;
+  align-self: center;
+  white-space: nowrap;
+}
+.hud-action.is-error {
+  border-color: #ff6b6b;
+  color: #ffb0b0;
+}
+.ac-route-detail {
+  display: flex;
+  gap: 8px;
+  font-size: 10px;
+  color: #b7c5d6;
+  margin-top: 2px;
+  line-height: 1.25;
+}
+.ac-route-detail .ac-route-label {
+  min-width: 44px;
+  color: #7f93a8;
+}

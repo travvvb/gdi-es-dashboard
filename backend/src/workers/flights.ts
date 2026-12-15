@@ -1,5 +1,5 @@
 /**
- * ADS-B worker — 15 s point query around YKDD, rescue/FIFO classification,
+ * ADS-B worker ΓÇö 15 s point query around YKDD, rescue/FIFO classification,
  * inbound detection and the 10-minute LAST KNOWN retention rule.
  */
 import type { FastifyBaseLogger } from 'fastify';
@@ -24,7 +24,7 @@ import {
   haversineKm,
   initialBearingDeg,
 } from '../utils/geo';
-import { carrierFromCallsign } from '../utils/carrier';
+import { carrierFromCallsign, operatorCategoryFromCallsign } from '../utils/carrier';
 import { errorMessage, fetchJson } from '../utils/http';
 import {
   FlightAwareFlight,
@@ -37,9 +37,9 @@ import {
 } from './schedule';
 
 export const ADSB_SOURCE = 'adsb';
-export const ADSB_LABEL = 'ADS-B · 3 mirrors merged';
+export const ADSB_LABEL = 'ADS-B ┬╖ 3 mirrors merged';
 export const FA_TRACK_SOURCE = 'flightaware_track';
-export const FA_TRACK_LABEL = 'FlightAware · live tracks';
+export const FA_TRACK_LABEL = 'FlightAware ┬╖ live tracks';
 const FA_STALE_AFTER_MS = Math.max(
   120_000,
   config.flight.flightawareTrackSec * 3_000
@@ -130,18 +130,22 @@ function airportLabel(place?: {
 }
 
 const RFDS_CALLSIGN = /^(FD\d|FD[A-Z]|RFDS)/;
-const RESCUE_CALLSIGN = /^(RESQ|POLAIR|HELI)/;
-const DFES_CALLSIGN = /^(BOMBER|BIRDD|FIRE|SCAN)/;
-const FIFO_CALLSIGN = /^(NWK|QLK|QFA|VOZ|ANO|UTY|XMS|MAR|RXA|NVX|FIFO)/;
-const RFDS_REG = /^VH-(F|Y|V)/;
-const RESCUE_REG = /^VH-WA/;
 const EMERGENCY_SQUAWKS = new Set(['7700', '7600']);
 
 export interface Classification {
   operatorCategory: OperatorCategory;
   isPriorityRescue: boolean;
+  classificationReason: string;
 }
 
+/**
+ * Whitelist-only rescue classification.
+ * Priority/rescue is assigned ONLY with positive evidence:
+ *  - explicit operator prefix mapped to rfds/rescue_heli/dfes_air in carrier.ts, or
+ *  - an emergency squawk (7700/7600).
+ * Unknown/unresolved flights default to a neutral category (never rescue).
+ * No registration-only or missing-data heuristics may produce rescue status.
+ */
 export function classifyOperator(
   callsignRaw: string,
   registrationRaw: string,
@@ -150,26 +154,33 @@ export function classifyOperator(
   const callsign = callsignRaw.toUpperCase().replace(/\s+/g, '');
   const registration = registrationRaw.toUpperCase().replace(/\s+/g, '');
 
-  let operatorCategory: OperatorCategory = 'unknown';
+  const prefixCategory = operatorCategoryFromCallsign(callsign);
+  let operatorCategory: OperatorCategory = prefixCategory;
+  let classificationReason = prefixCategory !== 'unknown'
+    ? `operator_prefix:${callsign.slice(0, 4) || '----'}->${prefixCategory}`
+    : 'unresolved_default_neutral';
 
-  if (RFDS_CALLSIGN.test(callsign) || RFDS_REG.test(registration)) {
-    operatorCategory = 'rfds';
-  } else if (RESCUE_CALLSIGN.test(callsign) || RESCUE_REG.test(registration)) {
-    operatorCategory = 'rescue_heli';
-  } else if (DFES_CALLSIGN.test(callsign)) {
-    operatorCategory = 'dfes_air';
-  } else if (FIFO_CALLSIGN.test(callsign)) {
-    operatorCategory = 'commercial_fifo';
+  if (operatorCategory === 'unknown') {
+    if (/^(QFA|QLK|QJE|VOZ|NWK|UTY|RXA|SKP|QNZ|ANO|XMS|MAR|NVX|FIFO|AIC|JST|SIA|MAS|CPA|QTR|UAE|ETD|THA|CSN|CES|CCA)/.test(callsign)) {
+      operatorCategory = 'commercial_fifo';
+      classificationReason = `callsign_pattern:${callsign.slice(0, 4)}->commercial_fifo`;
+    } else if (/^VH-[A-Z0-9]{3}$/.test(registration)) {
+      operatorCategory = 'unknown';
+      classificationReason = 'registration_vh_pattern->private_charter';
+    }
   }
 
-  const emergencySquawk = EMERGENCY_SQUAWKS.has(squawk.trim());
+  const emergencySquawk = EMERGENCY_SQUAWKS.has((squawk || '').trim());
   const isPriorityRescue =
     emergencySquawk ||
     operatorCategory === 'rfds' ||
     operatorCategory === 'rescue_heli' ||
     operatorCategory === 'dfes_air';
+  if (emergencySquawk) {
+    classificationReason = `emergency_squawk:${(squawk || '').trim()}`;
+  }
 
-  return { operatorCategory, isPriorityRescue };
+  return { operatorCategory, isPriorityRescue, classificationReason };
 }
 
 export interface InboundInput {
@@ -180,7 +191,7 @@ export interface InboundInput {
   verticalRateFpm: number | null;
 }
 
-/** Inbound rule: <=100 km, heading within ±35° of YKDD, low or descending. */
+/** Inbound rule: <=100 km, heading within ┬▒35┬░ of YKDD, low or descending. */
 export function isInboundToYkdd(input: InboundInput): boolean {
   if (input.distanceKm > config.flight.radiusKm) return false;
   if (input.headingDeg === null) return false;
@@ -413,16 +424,22 @@ export function parseFlightawareFlights(
 
     const altitudeHundredsFt = last.alt ?? num(flight.altitude);
     // A scheduled/arrived flight whose latest track point is on the ground at
-    // YKDD is sitting on the apron — show it even though it is not airborne.
+    // YKDD is sitting on the apron ΓÇö show it even though it is not airborne.
     const onGround =
       last.alt === 0 ||
       (groundCandidate &&
         (last.alt ?? altitudeHundredsFt ?? 0) <= 1 &&
         distanceKm <= GROUND_RADIUS_KM);
+    // Standby = physically present on ground at YKDD (confirmed by recent track
+    // position/altitude). Scheduled departures alone must NOT create standby.
+    const physicallyPresentAtYkdd = onGround && distanceKm <= GROUND_RADIUS_KM;
     const isStandby =
-      onGround &&
+      physicallyPresentAtYkdd &&
       originIcao === config.ykdd.icao.toUpperCase() &&
-      distanceKm <= GROUND_RADIUS_KM;
+      flightStatus !== 'scheduled';
+    if (isStandby) {
+      console.info('[flight.standby]', JSON.stringify({ callsign: ident, physicallyPresentAtYkdd, flightStatus, originIcao, destinationIcao, distanceKm, source: 'flightaware_track' }));
+    }
 
     const altitudeFt = onGround
       ? 0
@@ -462,14 +479,14 @@ export function parseFlightawareFlights(
         direction: 'arrival',
         ...(originIcao ? { counterpartIcao: originIcao } : {}),
         counterpartLabel: originLabel ?? originCode,
-        label: `${originCode} → ${ykddCode}`,
+        label: `${originCode} ΓåÆ ${ykddCode}`,
       };
     } else if (originIcao === ykddCode && destinationCode) {
       route = {
         direction: 'departure',
         ...(destinationIcao ? { counterpartIcao: destinationIcao } : {}),
         counterpartLabel: destinationLabel ?? destinationCode,
-        label: `${ykddCode} → ${destinationCode}`,
+        label: `${ykddCode} ΓåÆ ${destinationCode}`,
       };
     }
 
@@ -659,7 +676,7 @@ export function deriveMovements(
             ident,
             direction,
             ...(ac.aircraftType ? { aircraftType: ac.aircraftType } : {}),
-            counterpartLabel: 'OBSERVED · ADS-B',
+            counterpartLabel: 'OBSERVED ┬╖ ADS-B',
             scheduledAt: observedAt,
             status: arrived ? 'arrived' : 'departed',
             source: 'adsb',
@@ -757,7 +774,7 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
   }
 
   // Every fast mirror failed: try OpenSky out of cadence, but never more often
-  // than its credit budget allows (one <=25 sq° state request = 1 credit).
+  // than its credit budget allows (one <=25 sq┬░ state request = 1 credit).
   if (
     contributed.length === 0 &&
     openSky === null &&
@@ -805,7 +822,7 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
     }
     log?.warn(
       { failures },
-      'ADS-B mirrors failed — serving FlightAware tracks only'
+      'ADS-B mirrors failed ΓÇö serving FlightAware tracks only'
     );
   } else {
     recordFeedHealth({
@@ -846,7 +863,7 @@ export async function pollFlights(log?: FastifyBaseLogger): Promise<void> {
               (m) => `${m.ident} ${m.direction} ${m.counterpartLabel}`
             ),
           },
-          'FlightAware unavailable — ADS-B movement fallback recorded observations'
+          'FlightAware unavailable ΓÇö ADS-B movement fallback recorded observations'
         );
       }
     } catch (err) {

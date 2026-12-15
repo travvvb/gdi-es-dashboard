@@ -128,6 +128,8 @@ export default function App() {
   const [hotspots, setHotspots] = useState<HotspotCluster[]>([]);
   const [soundOn, setSoundOn] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [lastRefreshAt, setLastRefreshAt] = useState<string | null>(null);
   const [acknowledged, setAcknowledged] = useState<AcknowledgedAlert[]>(
     loadAcknowledgedAlerts
   );
@@ -168,9 +170,28 @@ export default function App() {
   }, []);
 
   const handleRefresh = useCallback(() => {
+    if (refreshing) return;
     setRefreshing(true);
-    void refresh().finally(() => setRefreshing(false));
-  }, [refresh]);
+    setRefreshError(null);
+    console.info('[refresh] manual refresh started');
+    void refresh()
+      .then((result) => {
+        setLastRefreshAt(result.refreshedAt ?? new Date().toISOString());
+        if (!result.ok) {
+          setRefreshError(result.error ?? 'One or more sources failed to refresh');
+          console.warn('[refresh] manual refresh failed', result);
+        } else {
+          setRefreshError(null);
+          console.info('[refresh] manual refresh completed', result);
+        }
+      })
+      .catch((err) => {
+        const message = err instanceof Error ? err.message : 'Refresh failed';
+        setRefreshError(message);
+        console.error('[refresh] manual refresh error', err);
+      })
+      .finally(() => setRefreshing(false));
+  }, [refresh, refreshing]);
 
   const toggleSound = useCallback(() => {
     setSoundOn((current) => {
@@ -288,7 +309,7 @@ export default function App() {
           key: hotspotAlertKey(hotspot),
           kind: 'hotspot' as const,
           title: 'Bushfire hotspot',
-          detail: `MYFIREWATCH 72H · ${hotspot.zone.short}`,
+          detail: `MYFIREWATCH 0-24H ? ${hotspot.zone.short}`,
           km: hotspot.km,
           severity: null,
           ackedAt,
@@ -396,6 +417,8 @@ export default function App() {
         soundOn={soundOn}
         onToggleSound={toggleSound}
         refreshing={refreshing}
+        refreshError={refreshError}
+        lastRefreshAt={lastRefreshAt}
         onRefresh={handleRefresh}
         onOpenAbout={() => setAboutOpen(true)}
       />

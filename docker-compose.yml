@@ -53,7 +53,7 @@ services:
       FIRE_DANGER_AREA_NAME: ${FIRE_DANGER_AREA_NAME:-Central Pilbara}
       HOTSPOTS_POLL_SEC: ${HOTSPOTS_POLL_SEC:-300}
       MYFIREWATCH_WMS_URL: ${MYFIREWATCH_WMS_URL:-https://srss-ows-2.landgate.wa.gov.au/mapproxy/myfirewatch/service}
-      MYFIREWATCH_LAYER: ${MYFIREWATCH_LAYER:-layer7_fhs_last_0_72.shp}
+      MYFIREWATCH_LAYER: ${MYFIREWATCH_LAYER:-layer7_fhs_last_0_12.shp,layer7_fhs_last_12_24.shp}
       ROADS_POLL_SEC: ${ROADS_POLL_SEC:-900}
       WEATHER_POLL_SEC: ${WEATHER_POLL_SEC:-600}
       SCHEDULE_ENABLED: ${SCHEDULE_ENABLED:-true}

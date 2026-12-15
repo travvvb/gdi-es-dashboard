@@ -386,10 +386,10 @@ ON CONFLICT(id) DO UPDATE SET
 
 export function upsertIncidents(
   items: IncidentRecord[]
-): { inserted: number; updated: number } {
-  if (items.length === 0) return { inserted: 0, updated: 0 };
+): { inserted: number; updated: number; seenAt: string } {
   const db = getDb();
   const now = new Date().toISOString();
+  if (items.length === 0) return { inserted: 0, updated: 0, seenAt: now };
   const selectHash = stmt('SELECT content_hash FROM incidents WHERE id = ?');
   const upsert = stmt(UPSERT_INCIDENT_SQL);
 
@@ -422,7 +422,23 @@ export function upsertIncidents(
   run(items);
 
   if (inserted + updated > 0) notifyChange();
-  return { inserted, updated };
+  return { inserted, updated, seenAt: now };
+}
+
+/**
+ * Remove incidents for a source that were not present in the latest successful
+ * fetch. `seenAt` must be the timestamp returned by `upsertIncidents` for that
+ * fetch so only rows missed by this run are deleted.
+ */
+export function reconcileIncidentSource(
+  source: IncidentRecord['source'],
+  seenAt: string
+): number {
+  const removed = stmt(
+    'DELETE FROM incidents WHERE source = ? AND last_seen_at < ?'
+  ).run(source, seenAt).changes;
+  if (removed > 0) notifyChange();
+  return removed;
 }
 
 /* -------------------------------- Aircraft -------------------------------- */

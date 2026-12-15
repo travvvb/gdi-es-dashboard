@@ -219,7 +219,7 @@ All values are optional; compose supplies the defaults shown.
 | `FIRE_DANGER_POLL_SEC` | `1800` | Emergency WA fire-danger ratings. |
 | `FIRE_DANGER_AREA` / `..._AREA_NAME` | `WA_FW047` / `Central Pilbara` | YKDD fire weather area. |
 | `HOTSPOTS_POLL_SEC` | `300` | MyFireWatch WMS raster refresh. |
-| `MYFIREWATCH_LAYER` | `layer7_fhs_last_0_72.shp` | Hotspot age layer (0-72 h). |
+| `MYFIREWATCH_LAYER` | `layer7_fhs_last_0_12.shp,layer7_fhs_last_12_24.shp` | Hotspot age layers (0-24 h total). |
 | `ROADS_POLL_SEC` | `900` | Main Roads WA (SHA-256 change detection). |
 | `WEATHER_POLL_SEC` | `600` | METAR cadence. |
 | `FORECAST_POLL_SEC` | `1800` | Open-Meteo current conditions and daily outlook cadence. |

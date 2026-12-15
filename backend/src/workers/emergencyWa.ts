@@ -9,7 +9,7 @@ import { XMLParser } from 'fast-xml-parser';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Geometry } from 'geojson';
 import { config } from '../config';
-import { ensureFeed, recordFeedHealth, upsertIncidents } from '../db';
+import { ensureFeed, recordFeedHealth, reconcileIncidentSource, upsertIncidents } from '../db';
 import type { IncidentRecord } from '../db';
 import type { IncidentSource, OpsIncident, Severity } from '../schema';
 import {
@@ -535,7 +535,10 @@ export async function pollEmergencyWaApi(log?: FastifyBaseLogger): Promise<void>
     return;
   }
 
-  const { inserted, updated } = upsertIncidents(records);
+  const { inserted, updated, seenAt } = upsertIncidents(records);
+  // Only reconcile when both endpoints contributed; a partial failure would
+  // otherwise delete valid incidents that came from the unavailable endpoint.
+  const removed = errors.length === 0 ? reconcileIncidentSource('emergency_wa', seenAt) : 0;
   recordFeedHealth({
     source: 'emergency_wa',
     label: EMERGENCY_WA_LABEL,
@@ -544,7 +547,7 @@ export async function pollEmergencyWaApi(log?: FastifyBaseLogger): Promise<void>
     staleAfterMs: STALE_AFTER_MS,
   });
   log?.info(
-    { items: records.length, inserted, updated, partialErrors: errors },
+    { items: records.length, inserted, updated, removed, partialErrors: errors },
     'Emergency WA API poll ok'
   );
 }
@@ -572,7 +575,8 @@ async function pollFeed(feed: FeedDefinition, log?: FastifyBaseLogger): Promise<
       headers: { accept: 'application/xml,text/xml,application/rss+xml;q=0.9,*/*;q=0.8' },
     });
     const incidents = parseWarningFeed(xml, feed.source);
-    const { inserted, updated } = upsertIncidents(incidents);
+    const { inserted, updated, seenAt } = upsertIncidents(incidents);
+    const removed = reconcileIncidentSource(feed.source, seenAt);
     recordFeedHealth({
       source: feed.source,
       label: feed.label,
@@ -581,7 +585,7 @@ async function pollFeed(feed: FeedDefinition, log?: FastifyBaseLogger): Promise<
       staleAfterMs: STALE_AFTER_MS,
     });
     log?.info(
-      { source: feed.source, items: incidents.length, inserted, updated },
+      { source: feed.source, items: incidents.length, inserted, updated, removed },
       'Warning feed poll ok'
     );
   } catch (err) {

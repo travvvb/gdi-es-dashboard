@@ -8,7 +8,7 @@
  */
 import type { FastifyBaseLogger } from 'fastify';
 import { config } from '../config';
-import { ensureFeed, recordFeedHealth, upsertIncidents } from '../db';
+import { ensureFeed, recordFeedHealth, reconcileIncidentSource, upsertIncidents } from '../db';
 import type { IncidentRecord } from '../db';
 import type { OpsIncident, Severity } from '../schema';
 import { haversineKm } from '../utils/geo';
@@ -163,7 +163,8 @@ export async function pollRoads(log?: FastifyBaseLogger): Promise<void> {
       if (incident) incidents.push(incident);
     }
 
-    const { inserted, updated } = upsertIncidents(incidents);
+    const { inserted, updated, seenAt } = upsertIncidents(incidents);
+    const removed = reconcileIncidentSource(SOURCE, seenAt);
     recordFeedHealth({
       source: SOURCE,
       label: LABEL,
@@ -172,7 +173,7 @@ export async function pollRoads(log?: FastifyBaseLogger): Promise<void> {
       staleAfterMs: STALE_AFTER_MS,
     });
     log?.info(
-      { features: data.features?.length ?? 0, items: incidents.length, inserted, updated },
+      { features: data.features?.length ?? 0, items: incidents.length, inserted, updated, removed },
       'Main Roads poll ok'
     );
   } catch (err) {

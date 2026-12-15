@@ -18,6 +18,8 @@ interface TopHudProps {
   soundOn: boolean;
   onToggleSound: () => void;
   refreshing: boolean;
+  refreshError: string | null;
+  lastRefreshAt: string | null;
   onRefresh: () => void;
   onOpenAbout: () => void;
 }
@@ -62,6 +64,8 @@ export function TopHud({
   soundOn,
   onToggleSound,
   refreshing,
+  refreshError,
+  lastRefreshAt,
   onRefresh,
   onOpenAbout,
 }: TopHudProps) {
@@ -110,13 +114,22 @@ export function TopHud({
         <div className="hud-actions">
           <button
             type="button"
-            className="hud-action"
+            className={`hud-action ${refreshError ? 'is-error' : ''}`}
             onClick={onRefresh}
             disabled={refreshing}
-            title="Fetch a fresh snapshot without moving the map"
+            title={refreshError ? `Refresh failed: ${refreshError}` : 'Fetch a fresh snapshot of all live feeds without moving the map'}
           >
-            {refreshing ? 'SYNC…' : 'REFRESH'}
+            {refreshing ? 'SYNCING…' : 'REFRESH'}
           </button>
+          <span className="hud-refresh-meta" aria-live="polite" title={refreshError ?? undefined}>
+            {refreshing
+              ? 'Refreshing all feeds…'
+              : refreshError
+                ? 'Refresh failed'
+                : lastRefreshAt
+                  ? `Updated ${new Date(lastRefreshAt).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Australia/Perth' })} AWST`
+                  : 'Manual refresh ready'}
+          </span>
           <button
             type="button"
             className={`hud-action ${soundOn ? 'is-on' : ''}`}

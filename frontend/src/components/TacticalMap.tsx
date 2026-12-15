@@ -823,15 +823,24 @@ export function TacticalMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!ready || !map || hotspotLoaded.current) return;
+    if (!ready || !map) return;
     let cancelled = false;
 
-    void (async () => {
+    const load = async (reason: string) => {
       try {
         const response = await fetch('/api/hotspots.png', { cache: 'no-store' });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        // Trust the backend's rendered bbox when present; the local ring bbox is
-        // identical but this keeps the raster aligned if the scope ever moves.
+        if (!response.ok) {
+          // 404 = mock mode / no overlay: clear any stale raster + clusters.
+          if (response.status === 404) {
+            const source = map.getSource('hotspots') as maplibregl.ImageSource | undefined;
+            source?.updateImage({ url: TRANSPARENT_PNG, coordinates: RING_IMAGE_COORDS });
+            hotspotsRef.current?.([]);
+            console.info('[hotspots] overlay cleared (no source overlay)', { reason });
+          } else {
+            throw new Error(`HTTP ${response.status}`);
+          }
+          return;
+        }
         const bbox =
           parseBbox(response.headers.get('x-scope-bbox')) ??
           scopeBbox(SCOPE_RADIUS_KM);
@@ -841,16 +850,23 @@ export function TacticalMap({
         source?.updateImage({ url: overlay.url, coordinates: bboxCoordinates(bbox) });
         hotspotsRef.current?.(overlay.clusters);
         hotspotLoaded.current = true;
+        console.info('[hotspots] overlay refreshed', {
+          reason,
+          clusters: overlay.clusters.length,
+          fetchedAt: response.headers.get('X-Hotspots-Fetched-At'),
+        });
       } catch (err) {
-        // A missing raster simply means no fires detected / feed unavailable.
-        console.warn('MyFireWatch hotspot overlay unavailable', err);
+        console.warn('[hotspots] overlay unavailable', { reason, err: err instanceof Error ? err.message : String(err) });
       }
-    })();
+    };
 
+    void load('init');
+    const timer = window.setInterval(() => { void load('interval'); }, 60_000);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
     };
-  }, [ready]);
+  }, [ready, state?.generatedAt]);
 
   useEffect(() => {
     const map = mapRef.current;

@@ -174,8 +174,15 @@ export const config = {
       'MYFIREWATCH_WMS_URL',
       'https://srss-ows-2.landgate.wa.gov.au/mapproxy/myfirewatch/service'
     ),
-    /** Default MyFireWatch layer: all detected hotspots in the last 72 hours. */
-    layer: envString('MYFIREWATCH_LAYER', 'layer7_fhs_last_0_72.shp'),
+    /**
+     * Default MyFireWatch layer(s): detected hotspots in the last 0-24 hours.
+     * The public WMS does not expose a single 0-24h layer name reliably, so we
+     * request the 0-12h and 12-24h layers together.
+     */
+    layer: envString(
+      'MYFIREWATCH_LAYER',
+      'layer7_fhs_last_0_12.shp,layer7_fhs_last_12_24.shp'
+    ),
     timeoutMs: envNumber('HOTSPOTS_TIMEOUT_MS', 20000),
     imagePx: envNumber('HOTSPOTS_IMAGE_PX', 1024),
   },
