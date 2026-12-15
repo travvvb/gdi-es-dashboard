@@ -12,11 +12,14 @@ interface HealthFooterProps {
 
 const SHORT_LABEL: Record<string, string> = {
   adsb: 'ADS-B',
-  emergency_wa: 'EMERG WA',
-  bom_warning: 'BOM WARN',
-  bom_weather: 'METAR',
+  emergency_wa: 'EMERGENCY WA',
+  bom_warning: 'BOM WARNINGS',
+  bom_weather: 'WEATHER',
+  weather_forecast: 'FORECAST',
+  emergency_wa_fire_danger: 'FIRE DANGER',
   main_roads_wa: 'MAIN ROADS',
-  flightaware_schedule: 'FLT SCHED',
+  flightaware_schedule: 'FLIGHTAWARE',
+  myfirewatch_hotspots: 'HOTSPOTS',
 };
 
 const STATUS_LABEL: Record<string, string> = {
