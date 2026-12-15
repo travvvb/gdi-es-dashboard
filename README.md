@@ -1,6 +1,6 @@
 ﻿# GUDAI-DARRI // YKDD / OOD OPS
 
-[![Release](https://img.shields.io/github/v/release/travvvb/gdi-es-dashboard-display_name=tag&sort=semver)](https://github.com/travvvb/gdi-es-dashboard/releases)
+[![Release](https://img.shields.io/github/v/release/travvvb/gdi-es-dashboard?display_name=tag&sort=semver)](https://github.com/travvvb/gdi-es-dashboard/releases)
 [![Issues](https://img.shields.io/github/issues/travvvb/gdi-es-dashboard)](https://github.com/travvvb/gdi-es-dashboard/issues)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
