@@ -536,6 +536,8 @@ export function parseFlightawareFlights(
       headingDeg,
       distanceToYkddKm: Math.round(distanceKm * 10) / 10,
       bearingToYkddDeg: Math.round(bearingToYkddDeg * 10) / 10,
+      // Inbound = heading toward YKDD (tight tolerance) OR a confirmed arrival
+      // leg to YKDD (enroute marker even if heading/altitude rule is not met).
       isInboundToYkdd: onGround
         ? false
         : isInboundToYkdd({
@@ -544,7 +546,7 @@ export function parseFlightawareFlights(
             headingDeg,
             altitudeFt,
             verticalRateFpm,
-          }),
+          }) || (arrivedAtYkdd && !isStandby),
       ...(route ? { route } : {}),
       ...(originLabel ? { originLabel } : {}),
       ...(destinationLabel ? { destinationLabel } : {}),

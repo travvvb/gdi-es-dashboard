@@ -1036,7 +1036,7 @@ export function TacticalMap({
           : ac.isOnGround
             ? 'ON GROUND'
             : ac.isInboundToYkdd
-              ? 'INBOUND'
+              ? 'ENROUTE'
               : ac.isPriorityRescue
                 ? 'RESCUE'
                 : '';

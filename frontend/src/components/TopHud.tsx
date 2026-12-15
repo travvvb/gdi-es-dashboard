@@ -257,7 +257,7 @@ export function TopHud({
         <Counter label="EMERGENCY" value={emergency} tone="crimson" />
         <Counter label="WATCH" value={watch} tone="amber" />
         <Counter label="RESCUE" value={rescue} tone="sky" />
-        <Counter label="INBOUND" value={inbound} tone="plain" />
+        <Counter label="ENROUTE" value={inbound} tone="plain" />
       </div>
     </header>
   );

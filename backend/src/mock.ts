@@ -36,7 +36,7 @@ import { metarToTelemetry } from './utils/metar';
 
 const ykdd: LatLon = { lat: config.ykdd.lat, lon: config.ykdd.lon };
 const TICK_MS = 5000;
-const INBOUND_ANGLE_TOLERANCE_DEG = 35;
+const INBOUND_ANGLE_TOLERANCE_DEG = 15;
 
 const FEEDS = [
   { source: 'adsb', label: 'ADS-B · 3 mirrors merged', staleAfterMs: 120_000 },

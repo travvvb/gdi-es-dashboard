@@ -1234,6 +1234,11 @@ export function getState(): DashboardState {
             })
           : config.ykdd.icao.toUpperCase();
     }
+    // Confirmed arrival into YKDD: mark inbound/enroute even if heading/altitude
+    // rule is missed (e.g. tracking gaps / holding / coarse heading).
+    if (!ac.isOnGround && !ac.isStandby && route.direction === 'arrival') {
+      ac.isInboundToYkdd = true;
+    }
   }
 
   // Aircraft sitting at YKDD waiting for a published departure. The board

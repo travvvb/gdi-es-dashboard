@@ -51,7 +51,7 @@ export function AircraftPanel({ aircraft, selectedId, onSelect }: AircraftPanelP
         </div>
         <div className="panel-stats">
           <span className="stat stat-rescue">{rescueCount} RESCUE</span>
-          <span className="stat stat-inbound">{inboundCount} INBOUND</span>
+          <span className="stat stat-inbound">{inboundCount} ENROUTE</span>
           {standbyCount > 0 && <span className="stat stat-standby">{standbyCount} STANDBY</span>}
         </div>
       </div>
@@ -105,7 +105,7 @@ export function AircraftPanel({ aircraft, selectedId, onSelect }: AircraftPanelP
                     {!ac.isStandby && ac.isOnGround && (
                       <span className="badge badge-standby">ON GROUND</span>
                     )}
-                    {ac.isInboundToYkdd && <span className="badge badge-inbound">INBOUND</span>}
+                    {ac.isInboundToYkdd && <span className="badge badge-inbound">ENROUTE</span>}
                     {ac.isStaleLastKnown && (
                       <span className="badge badge-stale">LAST KNOWN</span>
                     )}
