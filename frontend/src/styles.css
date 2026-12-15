@@ -3481,17 +3481,10 @@ a.movement-row:hover {
 }
 
 
-.hud-refresh-meta {
-  margin-left: 8px;
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  color: #9fb0c4;
-  align-self: center;
-  white-space: nowrap;
-}
 .hud-action.is-error {
-  border-color: #ff6b6b;
-  color: #ffb0b0;
+  border-color: #ff3b3b;
+  background: #7a1111;
+  color: #ffffff;
 }
 .ac-route-detail {
   display: flex;

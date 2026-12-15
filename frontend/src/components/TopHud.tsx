@@ -19,7 +19,6 @@ interface TopHudProps {
   onToggleSound: () => void;
   refreshing: boolean;
   refreshError: string | null;
-  lastRefreshAt: string | null;
   onRefresh: () => void;
   onOpenAbout: () => void;
 }
@@ -65,7 +64,6 @@ export function TopHud({
   onToggleSound,
   refreshing,
   refreshError,
-  lastRefreshAt,
   onRefresh,
   onOpenAbout,
 }: TopHudProps) {
@@ -121,15 +119,7 @@ export function TopHud({
           >
             {refreshing ? 'SYNCING…' : 'REFRESH'}
           </button>
-          {(refreshing || refreshError || lastRefreshAt) && (
-            <span className="hud-refresh-meta" aria-live="polite" title={refreshError ?? undefined}>
-              {refreshing
-                ? 'Refreshing all feeds…'
-                : refreshError
-                  ? 'Refresh failed'
-                  : `Updated ${new Date(lastRefreshAt as string).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Australia/Perth' })} AWST`}
-            </span>
-          )}
+          
           <button
             type="button"
             className={`hud-action ${soundOn ? 'is-on' : ''}`}

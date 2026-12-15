@@ -129,7 +129,6 @@ export default function App() {
   const [soundOn, setSoundOn] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  const [lastRefreshAt, setLastRefreshAt] = useState<string | null>(null);
   const [acknowledged, setAcknowledged] = useState<AcknowledgedAlert[]>(
     loadAcknowledgedAlerts
   );
@@ -176,7 +175,6 @@ export default function App() {
     console.info('[refresh] manual refresh started');
     void refresh()
       .then((result) => {
-        setLastRefreshAt(result.refreshedAt ?? new Date().toISOString());
         if (!result.ok) {
           setRefreshError(result.error ?? 'One or more sources failed to refresh');
           console.warn('[refresh] manual refresh failed', result);
@@ -418,7 +416,6 @@ export default function App() {
         onToggleSound={toggleSound}
         refreshing={refreshing}
         refreshError={refreshError}
-        lastRefreshAt={lastRefreshAt}
         onRefresh={handleRefresh}
         onOpenAbout={() => setAboutOpen(true)}
       />
