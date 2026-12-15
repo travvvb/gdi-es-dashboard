@@ -202,23 +202,24 @@ export function carrierFor(callsign: string | null | undefined): string | undefi
     .find(([prefix]) => value.startsWith(prefix))?.[1];
 }
 
-/** Official WA fire danger rating colours. */
+/** WA fire danger rating colours (Emergency WA aligned). */
 export function fireDangerColor(rating: string | null | undefined): string {
   switch ((rating ?? '').trim().toLowerCase()) {
     case 'catastrophic':
-      return '#DC2626';
+      return '#E53935'; // red
     case 'extreme':
-      return '#EF4444';
-    case 'severe':
-      return '#F97316';
+      return '#F97316'; // orange
     case 'high':
-      return '#F59E0B';
+      return '#FACC15'; // yellow
     case 'moderate':
-      return '#EAB308';
-    case 'low':
-      return '#10B981';
+      return '#22C55E'; // green
+    case 'no rating':
+    case 'norating':
+    case 'none':
+    case '':
+      return '#FFFFFF'; // white
     default:
-      return '#64748B';
+      return '#FFFFFF';
   }
 }
 
