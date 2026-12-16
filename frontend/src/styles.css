@@ -2578,15 +2578,6 @@ a.movement-row:hover {
   line-height: 1.2;
 }
 
-.hotspot-meta {
-  font-family: var(--mono);
-  font-size: 6.5px;
-  letter-spacing: 0.04em;
-  color: var(--text-dim);
-  white-space: nowrap;
-  line-height: 1.2;
-}
-
 /* ============================== Boot state =============================== */
 
 .boot-overlay {

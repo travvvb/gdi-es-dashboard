@@ -11,7 +11,6 @@ import {
   categoryColor,
   compass,
   fmtAlt,
-  fmtDateTime,
   fmtDeg,
   fmtDistance,
   SEVERITY_COLOR,
@@ -845,9 +844,8 @@ export function TacticalMap({
       for (const cluster of clusters) {
         const id = `h:${cluster.lat.toFixed(4)}:${cluster.lon.toFixed(4)}`;
         nextIds.add(id);
-        const ts = fmtDateTime(cluster.detectedAt ?? null);
         const label = `${cluster.km.toFixed(1)} KM FROM YKDD`;
-        const title = `MyFireWatch hotspot\nDetected (overlay fetch): ${ts}\nDistance from YKDD: ${cluster.km.toFixed(1)} km\nPixels: ${cluster.pixels}`;
+        const title = `MyFireWatch hotspot\nDistance from YKDD: ${cluster.km.toFixed(1)} km`;
 
         const existing = hotspotMarkers.current.get(id);
         if (existing) {
@@ -855,9 +853,7 @@ export function TacticalMap({
           existing.el.style.display = layersRef.current.hotspots ? '' : 'none';
           existing.el.title = title;
           const labelEl = existing.el.querySelector<HTMLSpanElement>('.hotspot-label');
-          const metaEl = existing.el.querySelector<HTMLSpanElement>('.hotspot-meta');
           if (labelEl) labelEl.textContent = label;
-          if (metaEl) metaEl.textContent = ts === '—' ? 'TIME UNKNOWN' : ts;
           continue;
         }
 
@@ -874,10 +870,7 @@ export function TacticalMap({
         const labelEl = document.createElement('span');
         labelEl.className = 'hotspot-label';
         labelEl.textContent = label;
-        const metaEl = document.createElement('span');
-        metaEl.className = 'hotspot-meta';
-        metaEl.textContent = ts === '—' ? 'TIME UNKNOWN' : ts;
-        text.append(labelEl, metaEl);
+        text.append(labelEl);
         el.append(dot, text);
 
         const marker = new maplibregl.Marker({ element: el, anchor: 'left' })
