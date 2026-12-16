@@ -259,6 +259,7 @@ export function parseAdsbResponse(data: AdsbResponse, seenAt = new Date()): Resc
       ...(carrier ? { carrier } : {}),
       operatorCategory,
       isPriorityRescue,
+      ...(squawk ? { squawk } : {}),
       lat,
       lon,
       altitudeFt,
@@ -267,13 +268,9 @@ export function parseAdsbResponse(data: AdsbResponse, seenAt = new Date()): Resc
       headingDeg,
       distanceToYkddKm: Math.round(distanceKm * 10) / 10,
       bearingToYkddDeg: Math.round(bearingToYkddDeg * 10) / 10,
-      isInboundToYkdd: isInboundToYkdd({
-        distanceKm,
-        bearingToYkddDeg,
-        headingDeg,
-        altitudeFt,
-        verticalRateFpm,
-      }),
+      // Enroute/inbound is only marked when destination is confirmed as YKDD
+      // (schedule/route match). Heading-toward-YKDD alone is too noisy near YKDD.
+      isInboundToYkdd: false,
       isOnGround: onGround,
       isStandby: false,
       isStaleLastKnown: false,
@@ -536,17 +533,10 @@ export function parseFlightawareFlights(
       headingDeg,
       distanceToYkddKm: Math.round(distanceKm * 10) / 10,
       bearingToYkddDeg: Math.round(bearingToYkddDeg * 10) / 10,
-      // Inbound = heading toward YKDD (tight tolerance) OR a confirmed arrival
-      // leg to YKDD (enroute marker even if heading/altitude rule is not met).
-      isInboundToYkdd: onGround
-        ? false
-        : isInboundToYkdd({
-            distanceKm,
-            bearingToYkddDeg,
-            headingDeg,
-            altitudeFt,
-            verticalRateFpm,
-          }) || (arrivedAtYkdd && !isStandby),
+      // Inbound/enroute only when destination is confirmed as YKDD
+      // (confirmed arrival leg). Heading-toward-YKDD alone causes false positives
+      // for low-flying aircraft transiting the area.
+      isInboundToYkdd: onGround ? false : (arrivedAtYkdd && !isStandby),
       ...(route ? { route } : {}),
       ...(originLabel ? { originLabel } : {}),
       ...(destinationLabel ? { destinationLabel } : {}),

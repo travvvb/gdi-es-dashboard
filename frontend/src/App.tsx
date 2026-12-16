@@ -10,6 +10,7 @@ import { NearbyAlert } from './components/NearbyAlert';
 import type {
   NearbyHotspot,
   NearbyIncident,
+  SquawkAlert,
 } from './components/NearbyAlert';
 import { TacticalMap } from './components/TacticalMap';
 import { TopHud } from './components/TopHud';
@@ -28,8 +29,27 @@ import type { HotspotCluster } from './lib/hotspots';
 import type { EntityRef, FlyTarget, LayerState, OpsIncident } from './types';
 
 const ACK_STORAGE_KEY = 'gddd.acknowledgedAlerts.v1';
+const SOUND_STORAGE_KEY = 'gddd.soundOn.v1';
 /** Acknowledged alerts drop off the local log after 12 hours. */
 const ACK_TTL_MS = 12 * 3_600_000;
+
+const SQUAWK_MEANINGS: Record<string, string> = {
+  '7500': 'HIJACK / UNLAWFUL INTERFERENCE (7500)',
+  '7600': 'RADIO COMMUNICATION FAILURE (7600)',
+  '7700': 'GENERAL EMERGENCY (7700)',
+};
+
+function loadSoundPreference(): boolean {
+  try {
+    const raw = window.localStorage.getItem(SOUND_STORAGE_KEY);
+    if (raw === '0') return false;
+    if (raw === '1') return true;
+  } catch {
+    /* ignore */
+  }
+  // Default ON (actual audio playback still requires a user gesture to unlock).
+  return true;
+}
 
 function incidentAlertKey(incident: OpsIncident): string {
   return `i:${incident.id}:${incident.severity}`;
@@ -126,7 +146,7 @@ export default function App() {
   const [recenterNonce, setRecenterNonce] = useState(0);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [hotspots, setHotspots] = useState<HotspotCluster[]>([]);
-  const [soundOn, setSoundOn] = useState(false);
+  const [soundOn, setSoundOn] = useState<boolean>(loadSoundPreference);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [acknowledged, setAcknowledged] = useState<AcknowledgedAlert[]>(
@@ -155,6 +175,36 @@ export default function App() {
       /* storage may be unavailable in private mode — keep in memory only */
     }
   }, [acknowledged]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SOUND_STORAGE_KEY, soundOn ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+  }, [soundOn]);
+
+  // Browsers require a user gesture before audio can play. If sound is enabled by
+  // default, unlock/resume the AudioContext on the first interaction.
+  useEffect(() => {
+    if (!soundOn) return;
+    const Ctor =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!Ctor) return;
+    const unlock = () => {
+      const ctx = audioCtxRef.current ?? new Ctor();
+      audioCtxRef.current = ctx;
+      void ctx.resume().catch(() => {});
+    };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [soundOn]);
 
   /* Drop acknowledgements that have aged out while the page stays open. */
   useEffect(() => {
@@ -188,7 +238,11 @@ export default function App() {
         setRefreshError(message);
         console.error('[refresh] manual refresh error', err);
       })
-      .finally(() => setRefreshing(false));
+      .finally(() => {
+        setRefreshing(false);
+        // Nudge map overlays (hotspots) to refresh after manual data refresh.
+        window.dispatchEvent(new Event('gdi:hotspots-refresh'));
+      });
   }, [refresh, refreshing]);
 
   const toggleSound = useCallback(() => {
@@ -239,6 +293,18 @@ export default function App() {
     return out.sort((a, b) => a.km - b.km);
   }, [hotspots]);
 
+  const squawkAlerts = useMemo<SquawkAlert[]>(() => {
+    if (!state) return [];
+    const out: SquawkAlert[] = [];
+    for (const ac of state.aircraft) {
+      const code = (ac.squawk ?? '').trim();
+      const meaning = SQUAWK_MEANINGS[code];
+      if (!meaning) continue;
+      out.push({ aircraft: ac, code, meaning });
+    }
+    return out.sort((a, b) => a.aircraft.distanceToYkddKm - b.aircraft.distanceToYkddKm);
+  }, [state]);
+
   const acknowledgedKeys = useMemo(
     () => new Set(acknowledged.map((entry) => entry.key)),
     [acknowledged]
@@ -260,13 +326,21 @@ export default function App() {
     [nearbyHotspots, acknowledgedKeys]
   );
 
+  const squawkAlertKey = (a: SquawkAlert) => `sq:${a.aircraft.icao24}:${a.code}`;
+
+  const pendingSquawks = useMemo(
+    () => squawkAlerts.filter((a) => !acknowledgedKeys.has(squawkAlertKey(a))),
+    [squawkAlerts, acknowledgedKeys]
+  );
+
   const activeAlertKeys = useMemo(
     () =>
       new Set([
         ...nearbyIncidents.map(({ incident }) => incidentAlertKey(incident)),
         ...nearbyHotspots.map((hotspot) => hotspotAlertKey(hotspot)),
+        ...squawkAlerts.map((a) => squawkAlertKey(a)),
       ]),
-    [nearbyIncidents, nearbyHotspots]
+    [nearbyIncidents, nearbyHotspots, squawkAlerts]
   );
 
   const pendingSignature = useMemo(
@@ -278,8 +352,9 @@ export default function App() {
         ...pendingHotspots.map(
           (hotspot) => `${hotspot.zone.id}:${hotspotAlertKey(hotspot)}`
         ),
+        ...pendingSquawks.map((a) => squawkAlertKey(a)),
       ].join('|'),
-    [pendingIncidents, pendingHotspots]
+    [pendingIncidents, pendingHotspots, pendingSquawks]
   );
 
   const acknowledgeAlerts = useCallback(
@@ -323,6 +398,26 @@ export default function App() {
     },
     [pendingIncidents, pendingHotspots]
   );
+
+  const acknowledgeSquawk = useCallback((key: string) => {
+    const alert = pendingSquawks.find((a) => `sq:${a.aircraft.icao24}:${a.code}` === key);
+    if (!alert) return;
+    const ackedAt = new Date().toISOString();
+    const entry: AcknowledgedAlert = {
+      key,
+      kind: 'incident',
+      title: `Squawk ${alert.code}`,
+      detail: `${alert.meaning} · ${alert.aircraft.callsign}`,
+      km: alert.aircraft.distanceToYkddKm,
+      severity: 'emergency',
+      ackedAt,
+    };
+    setAcknowledged((current) => {
+      const byKey = new Map(current.map((e) => [e.key, e]));
+      byKey.set(entry.key, entry);
+      return [...byKey.values()].sort((a, b) => b.ackedAt.localeCompare(a.ackedAt)).slice(0, 50);
+    });
+  }, [pendingSquawks]);
 
   const removeAcknowledged = useCallback((key: string) => {
     setAcknowledged((current) => current.filter((entry) => entry.key !== key));
@@ -455,12 +550,15 @@ export default function App() {
             onClearAcknowledged={clearAcknowledged}
           />
 
-          {pendingIncidents.length + pendingHotspots.length > 0 && (
+          {(pendingIncidents.length + pendingHotspots.length + pendingSquawks.length) > 0 && (
             <NearbyAlert
               incidents={pendingIncidents}
               hotspots={pendingHotspots}
+              squawkAlerts={pendingSquawks}
               onSelectIncident={(id) => focusEntity({ kind: 'incident', id })}
               onAcknowledgeZone={acknowledgeAlerts}
+              onSelectAircraft={(icao24) => focusEntity({ kind: 'aircraft', id: icao24 })}
+              onAcknowledgeSquawk={acknowledgeSquawk}
             />
           )}
 

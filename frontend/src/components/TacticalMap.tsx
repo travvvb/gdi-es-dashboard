@@ -924,13 +924,18 @@ export function TacticalMap({
     };
 
     void load('init');
+    // Refresh on an interval only; avoid coupling to state.generatedAt which
+    // changes on every SSE snapshot and would recreate markers (flash).
     const timer = window.setInterval(() => { void load('interval'); }, 60_000);
+    const onRefresh = () => { void load('manual-refresh'); };
+    window.addEventListener('gdi:hotspots-refresh', onRefresh);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      window.removeEventListener('gdi:hotspots-refresh', onRefresh);
       clearHotspotMarkers();
     };
-  }, [ready, state?.generatedAt]);
+  }, [ready]);
 
   useEffect(() => {
     const map = mapRef.current;

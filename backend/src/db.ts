@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS aircraft (
   aircraft_type      TEXT,
   operator_category  TEXT NOT NULL,
   is_priority_rescue INTEGER NOT NULL DEFAULT 0,
+  squawk             TEXT,
   lat                REAL NOT NULL,
   lon                REAL NOT NULL,
   altitude_ft        REAL,
@@ -261,7 +262,7 @@ function migrateMovementColumns(db: Database.Database): void {
 
 /**
  * Additive migration for volumes created before aircraft gained route,
- * carrier and on-ground/standby fields.
+ * carrier, on-ground/standby, and squawk fields.
  */
 function migrateAircraftColumns(db: Database.Database): void {
   const columns = db.prepare('PRAGMA table_info(aircraft)').all() as Array<{
@@ -276,6 +277,7 @@ function migrateAircraftColumns(db: Database.Database): void {
     ['carrier', 'TEXT'],
     ['is_on_ground', 'INTEGER NOT NULL DEFAULT 0'],
     ['is_standby', 'INTEGER NOT NULL DEFAULT 0'],
+    ['squawk', 'TEXT'],
   ];
   for (const [name, type] of additions) {
     if (!existing.has(name)) {
@@ -457,6 +459,7 @@ interface AircraftRow {
   aircraft_type: string | null;
   operator_category: RescueAircraft['operatorCategory'];
   is_priority_rescue: number;
+  squawk: string | null;
   lat: number;
   lon: number;
   altitude_ft: number | null;
@@ -489,6 +492,7 @@ function mapAircraft(
     ...(row.carrier ? { carrier: row.carrier } : {}),
     operatorCategory: row.operator_category,
     isPriorityRescue: row.is_priority_rescue === 1,
+    ...(row.squawk ? { squawk: row.squawk } : {}),
     lat: row.lat,
     lon: row.lon,
     altitudeFt: row.altitude_ft,
@@ -513,13 +517,13 @@ function mapAircraft(
 const UPSERT_AIRCRAFT_SQL = `
 INSERT INTO aircraft (
   icao24, callsign, registration, aircraft_type, operator_category,
-  is_priority_rescue, lat, lon, altitude_ft, ground_speed_kt, vertical_rate_fpm,
+  is_priority_rescue, squawk, lat, lon, altitude_ft, ground_speed_kt, vertical_rate_fpm,
   heading_deg, distance_km, bearing_deg, is_inbound, is_stale,
   origin_label, destination_label, origin_code, destination_code, carrier,
   is_on_ground, is_standby, last_seen_at, last_live_at
 ) VALUES (
   @icao24, @callsign, @registration, @aircraftType, @operatorCategory,
-  @isPriorityRescue, @lat, @lon, @altitudeFt, @groundSpeedKt, @verticalRateFpm,
+  @isPriorityRescue, @squawk, @lat, @lon, @altitudeFt, @groundSpeedKt, @verticalRateFpm,
   @headingDeg, @distanceKm, @bearingDeg, @isInbound, @isStale,
   @originLabel, @destinationLabel, @originCode, @destinationCode, @carrier,
   @isOnGround, @isStandby, @lastSeenAt, @lastSeenAt
@@ -530,6 +534,7 @@ ON CONFLICT(icao24) DO UPDATE SET
   aircraft_type      = excluded.aircraft_type,
   operator_category  = excluded.operator_category,
   is_priority_rescue = excluded.is_priority_rescue,
+  squawk             = excluded.squawk,
   lat                = excluded.lat,
   lon                = excluded.lon,
   altitude_ft        = excluded.altitude_ft,
@@ -594,6 +599,7 @@ export function syncAircraft(live: RescueAircraft[], pollStartedAt: string): num
         aircraftType: ac.aircraftType ?? null,
         operatorCategory: ac.operatorCategory,
         isPriorityRescue: ac.isPriorityRescue ? 1 : 0,
+        squawk: ac.squawk ?? null,
         lat: ac.lat,
         lon: ac.lon,
         altitudeFt: ac.altitudeFt,

@@ -5,7 +5,7 @@ import {
 } from '../lib/geo';
 import type { AlertZone } from '../lib/geo';
 import type { HotspotCluster } from '../lib/hotspots';
-import type { OpsIncident } from '../types';
+import type { OpsIncident, RescueAircraft } from '../types';
 
 export interface NearbyIncident {
   incident: OpsIncident;
@@ -17,11 +17,20 @@ export interface NearbyHotspot extends HotspotCluster {
   zone: AlertZone;
 }
 
+export interface SquawkAlert {
+  aircraft: RescueAircraft;
+  code: string;
+  meaning: string;
+}
+
 interface NearbyAlertProps {
   incidents: NearbyIncident[];
   hotspots: NearbyHotspot[];
+  squawkAlerts?: SquawkAlert[];
   onSelectIncident: (id: string) => void;
   onAcknowledgeZone: (zoneId: string) => void;
+  onSelectAircraft?: (icao24: string) => void;
+  onAcknowledgeSquawk?: (key: string) => void;
 }
 
 function bearingLabel(center: AlertZone, lat: number, lon: number): string {
@@ -81,14 +90,58 @@ function groupByZone(
 export function NearbyAlert({
   incidents,
   hotspots,
+  squawkAlerts = [],
   onSelectIncident,
   onAcknowledgeZone,
+  onSelectAircraft,
+  onAcknowledgeSquawk,
 }: NearbyAlertProps) {
   const groups = groupByZone(incidents, hotspots);
-  if (groups.length === 0) return null;
+  if (groups.length === 0 && squawkAlerts.length === 0) return null;
 
   return (
     <div className="nearby-alert-stack">
+      {squawkAlerts.map((alert) => (
+        <div
+          className="nearby-alert is-emergency"
+          role="alert"
+          aria-live="polite"
+          key={`sq:${alert.aircraft.icao24}:${alert.code}`}
+        >
+          <span className="nearby-alert-pulse" aria-hidden="true" />
+          <div className="nearby-alert-body">
+            <div className="nearby-alert-kicker">
+              TRANSPONDER ALERT · SQUAWK {alert.code} · {alert.aircraft.distanceToYkddKm.toFixed(1)} KM FROM YKDD
+            </div>
+            <div className="nearby-alert-title">{alert.meaning}</div>
+            <div className="nearby-alert-sub">
+              {alert.aircraft.callsign}
+              {alert.aircraft.registration ? ` · ${alert.aircraft.registration}` : ''}
+              {alert.aircraft.aircraftType ? ` · ${alert.aircraft.aircraftType}` : ''}
+            </div>
+          </div>
+          <div className="nearby-alert-actions">
+            {onSelectAircraft && (
+              <button
+                type="button"
+                className="alert-btn"
+                onClick={() => onSelectAircraft(alert.aircraft.icao24)}
+              >
+                VIEW
+              </button>
+            )}
+            {onAcknowledgeSquawk && (
+              <button
+                type="button"
+                className="alert-btn alert-ack"
+                onClick={() => onAcknowledgeSquawk(`sq:${alert.aircraft.icao24}:${alert.code}`)}
+              >
+                ACK
+              </button>
+            )}
+          </div>
+        </div>
+      ))}
       {groups.map((group) => {
         const nearestIncident = group.incidents[0] ?? null;
         const nearestHotspot = group.hotspots[0] ?? null;

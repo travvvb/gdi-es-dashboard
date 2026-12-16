@@ -282,14 +282,14 @@ function finalise(
 ): RescueAircraft {
   const distance = haversineKm(ykdd, pos);
   const bearing = initialBearingDeg(pos, ykdd);
+  // Only mark inbound/enroute when the simulated route is a confirmed arrival to YKDD.
+  // Only mark inbound/enroute when the simulated route is a confirmed arrival to YKDD.
   const inbound =
     !stale &&
-    distance <= config.flight.radiusKm &&
-    headingDeg !== null &&
-    Math.abs(((headingDeg - bearing + 540) % 360) - 180) <=
-      INBOUND_ANGLE_TOLERANCE_DEG &&
-    ((altitudeFt !== null && altitudeFt < 18_000) ||
-      (verticalRateFpm !== null && verticalRateFpm < -300));
+    altitudeFt !== 0 &&
+    base.route?.direction === 'arrival' &&
+    (base.destinationCode === config.ykdd.icao.toUpperCase() ||
+      base.destinationLabel === config.ykdd.icao.toUpperCase());
 
   const trail = headingDeg === null
     ? []

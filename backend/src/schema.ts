@@ -70,6 +70,8 @@ export interface RescueAircraft {
   aircraftType?: string;
   operatorCategory: OperatorCategory;
   isPriorityRescue: boolean;
+  /** Transponder squawk code when reported by the feed (e.g. 7700). */
+  squawk?: string;
   lat: number;
   lon: number;
   altitudeFt: number | null;
