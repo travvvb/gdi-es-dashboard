@@ -1,5 +1,4 @@
-import { useNow } from '../hooks/useNow';
-import { fmtClock, timeAgo } from '../lib/format';
+import { fmtClock } from '../lib/format';
 import type { FeedHealth } from '../types';
 
 interface HealthFooterProps {
@@ -51,7 +50,6 @@ export function HealthFooter({
   generatedAt,
   error,
 }: HealthFooterProps) {
-  const now = useNow(1000);
 
   return (
     <footer className="health-footer">
@@ -73,7 +71,7 @@ export function HealthFooter({
               SHORT_LABEL[feed.source] ?? feed.source,
               `STATUS ${STATUS_LABEL[feed.status] ?? feed.status.toUpperCase()}`,
               `ITEMS ${feed.itemCount}`,
-              feed.lastSuccessAt ? `LAST OK ${timeAgo(feed.lastSuccessAt, now)}` : 'NO SUCCESS YET',
+              feed.lastSuccessAt ? `LAST OK ${new Date(feed.lastSuccessAt).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Australia/Perth' })} AWST` : 'NO SUCCESS YET',
               feed.lastError ? `ERROR ${feed.lastError}` : '',
             ]
               .filter(Boolean)
@@ -81,7 +79,7 @@ export function HealthFooter({
           >
             <i />
             <span className="feed-name">{SHORT_LABEL[feed.source] ?? feed.source}</span>
-            <span className="feed-age">{timeAgo(feed.lastSuccessAt, now)}</span>
+            <span className="feed-status">{STATUS_LABEL[feed.status] ?? feed.status.toUpperCase()}</span>
           </span>
         ))}
       </div>

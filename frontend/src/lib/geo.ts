@@ -15,11 +15,11 @@ export const SCOPE_RADIUS_KM = 100;
 /** Inner emphasis ring: major roads are brightened inside this radius. */
 export const HIGHLIGHT_RADIUS_KM = 80;
 /** Emergency alert radius: incidents and hotspots inside this ring raise an alert. */
-export const ALERT_RADIUS_KM = 60;
-/** Camera framing on first load: the 60 km alert ring. */
-export const DEFAULT_VIEW_RADIUS_KM = ALERT_RADIUS_KM;
+export const ALERT_RADIUS_KM = 40;
+/** Camera framing on first load: the 60 km ring. */
+export const DEFAULT_VIEW_RADIUS_KM = 60;
 /** Range rings drawn on the tactical map, kilometres. */
-export const RING_RADII_KM = [20, 40, ALERT_RADIUS_KM, HIGHLIGHT_RADIUS_KM, SCOPE_RADIUS_KM] as const;
+export const RING_RADII_KM = [20, ALERT_RADIUS_KM, DEFAULT_VIEW_RADIUS_KM, HIGHLIGHT_RADIUS_KM, SCOPE_RADIUS_KM] as const;
 /** TRUE bearing of runway 12 threshold. */
 export const RUNWAY_BEARING = 123;
 /** Gudai-Darri runway is ~2.6 km sealed. */
@@ -30,7 +30,7 @@ export const YOUNGALEENA: LatLon = { lat: -22.2985, lon: 118.5268 };
 export const AUSKI: LatLon = { lat: -22.3768, lon: 118.6904 };
 
 /**
- * Distance rings that raise the emergency banner. YKDD uses the broad 60 km
+ * Distance rings that raise the emergency banner. YKDD uses a 40 km
  * operational radius; the two remote communities get tighter local radii.
  */
 export interface AlertZone extends LatLon {

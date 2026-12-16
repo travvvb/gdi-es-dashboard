@@ -265,6 +265,8 @@ export function TacticalMap({
 
   const acMarkers = useRef(new Map<string, AircraftEntry>());
   const hotspotMarkers = useRef(new Map<string, HotspotMarkerEntry>());
+  const incidentAnchorsRef = useRef<Array<{ id: string; lat: number; lon: number }>>([]);
+  const hotspotClustersRef = useRef<HotspotCluster[]>([]);
 
   /**
    * Push the in-progress measurement into the map sources and recompute the
@@ -840,9 +842,17 @@ export function TacticalMap({
     };
 
     const syncHotspotMarkers = (clusters: HotspotCluster[]) => {
+      hotspotClustersRef.current = clusters;
       const nextIds = new Set<string>();
       for (const cluster of clusters) {
         const id = `h:${cluster.lat.toFixed(4)}:${cluster.lon.toFixed(4)}`;
+        // If an Emergency WA incident marker is at/near the same location, keep the
+        // Emergency WA marker as the priority and hide the hotspot distance marker.
+        const nearIncident = incidentAnchorsRef.current.some((inc) =>
+          haversineKm({ lat: inc.lat, lon: inc.lon }, cluster) <= 2
+        );
+        if (nearIncident) continue;
+
         nextIds.add(id);
         const label = `${cluster.km.toFixed(1)} KM FROM YKDD`;
         const title = `MyFireWatch hotspot\nDistance from YKDD: ${cluster.km.toFixed(1)} km`;
@@ -1010,10 +1020,12 @@ export function TacticalMap({
     map.setLayoutProperty('incidents-outline', 'visibility', visibility);
 
     const seen = new Set<string>();
+    const anchors: Array<{ id: string; lat: number; lon: number }> = [];
     for (const incident of state.incidents) {
       const anchor = geometryAnchor(incident.geometry);
       if (!anchor) continue;
       seen.add(incident.id);
+      anchors.push({ id: incident.id, lat: anchor.lat, lon: anchor.lon });
 
       let entry = incidentMarkers.current.get(incident.id);
       if (!entry) {
@@ -1052,6 +1064,49 @@ export function TacticalMap({
       if (!seen.has(id)) {
         entry.marker.remove();
         incidentMarkers.current.delete(id);
+      }
+    }
+
+    // Emergency WA markers take priority over nearby hotspot distance markers.
+    incidentAnchorsRef.current = anchors;
+    for (const [id, entry] of hotspotMarkers.current) {
+      const ll = entry.marker.getLngLat();
+      const nearIncident = anchors.some((inc) =>
+        haversineKm({ lat: inc.lat, lon: inc.lon }, { lat: ll.lat, lon: ll.lng }) <= 2
+      );
+      if (nearIncident) {
+        entry.marker.remove();
+        hotspotMarkers.current.delete(id);
+      }
+    }
+    // Restore hotspot markers when no longer conflicting (e.g. incident cleared).
+    if (hotspotClustersRef.current.length > 0) {
+      for (const cluster of hotspotClustersRef.current) {
+        const id = `h:${cluster.lat.toFixed(4)}:${cluster.lon.toFixed(4)}`;
+        if (hotspotMarkers.current.has(id)) continue;
+        const nearIncident = anchors.some((inc) =>
+          haversineKm({ lat: inc.lat, lon: inc.lon }, cluster) <= 2
+        );
+        if (nearIncident) continue;
+        const label = `${cluster.km.toFixed(1)} KM FROM YKDD`;
+        const title = `MyFireWatch hotspot\nDistance from YKDD: ${cluster.km.toFixed(1)} km`;
+        const el = document.createElement('div');
+        el.className = 'hotspot-marker';
+        el.style.display = layersRef.current.hotspots ? '' : 'none';
+        el.title = title;
+        const dot = document.createElement('span');
+        dot.className = 'hotspot-dot';
+        const text = document.createElement('div');
+        text.className = 'hotspot-text';
+        const labelEl = document.createElement('span');
+        labelEl.className = 'hotspot-label';
+        labelEl.textContent = label;
+        text.append(labelEl);
+        el.append(dot, text);
+        const marker = new maplibregl.Marker({ element: el, anchor: 'left' })
+          .setLngLat([cluster.lon, cluster.lat])
+          .addTo(map);
+        hotspotMarkers.current.set(id, { marker, el });
       }
     }
   }, [ready, state, layers.warnings, selection]);

@@ -2778,9 +2778,12 @@ a.movement-row:hover {
   letter-spacing: 0.1em;
 }
 
-.feed-age {
+.feed-status {
   color: var(--muted);
   font-size: 7.5px;
+  min-width: 3.6em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .health-waiting {
