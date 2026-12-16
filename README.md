@@ -2,6 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/travvvb/gdi-es-dashboard?display_name=tag&sort=semver)](https://github.com/travvvb/gdi-es-dashboard/releases)
 [![Issues](https://img.shields.io/github/issues/travvvb/gdi-es-dashboard)](https://github.com/travvvb/gdi-es-dashboard/issues)
+[![Roadmap](https://img.shields.io/badge/Roadmap-View-blue)](ROADMAP.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Self-hosted tactical situational awareness dashboard for **Gudai-Darri / Koodaideri Mine Airport (YKDD / OOD)**, East Pilbara, Western Australia.
@@ -54,25 +55,25 @@ One origin, two containers: a Fastify API that ingests ADS-B, BoM, Emergency WA,
                     │  /api/ ────────────┼──┐
                     └────────────────────┘  │
                                             │  docker network: gd-ops-internal
-                    ┌───────────────────────▼──────────────┐
-                    │  backend (Fastify, Node 22)          │
-                    │  GET /api/state   snapshot           │
-                    │  GET /api/health  feed summary       │
-                    │  GET /api/hotspots.png 100 km raster  │
-                    │  GET /api/stream  SSE (15 s keepalive)│
-                    │                                      │
-                    │  workers:                            │
+                    ┌───────────────────────▼──────────────────────┐
+                    │  backend (Fastify, Node 22)                  │
+                    │  GET /api/state   snapshot                   │
+                    │  GET /api/health  feed summary               │
+                    │  GET /api/hotspots.png 100 km raster         │
+                    │  GET /api/stream  SSE (15 s keepalive)       │
+                    │                                              │
+                    │  workers:                                    │
                     │   flights      15 s  adsb.lol+adsb.fi+OpenSky│
-                    │                     + FlightAware watch│
-                    │   emergency   180 s  Emergency WA/BoM│
-                    │   fire danger 1800 s Emergency WA    │
-                    │   hotspots    300 s  MyFireWatch WMS │
-                    │   roads       900 s  Main Roads WA   │
-                    │   weather     600 s  AWC+BoM+VATSIM  │
-                    │   schedule    300 s  FlightAware→ADS-B│
-                    │                                      │
-                    │  SQLite WAL ── volume gd_ops_data    │
-                    └──────────────────────────────────────┘
+                    │                      + FlightAware watch     │
+                    │   emergency   180 s  Emergency WA/BoM        │
+                    │   fire danger 1800 s Emergency WA            │
+                    │   hotspots    300 s  MyFireWatch WMS         │
+                    │   roads       900 s  Main Roads WA           │
+                    │   weather     600 s  AWC+BoM+VATSIM          │
+                    │   schedule    300 s  FlightAware→ADS-B       │
+                    │                                              │
+                    │  SQLite WAL ── volume gd_ops_data            │
+                    └──────────────────────────────────────────────┘
 ```
 
 - Only the frontend publishes a host port: `8085` on all interfaces, so a headless host is reachable from the LAN at `http://<host-ip>:8085`. The backend is never exposed.
@@ -391,6 +392,14 @@ If the stream connects but no `event: state` arrives, an intermediate proxy is b
 
 ---
 
-## 10. License
+## 10. 📋 Roadmap
+
+See the project roadmap here:
+
+➡️ [View Roadmap](ROADMAP.md)
+
+---
+
+## 11. License
 
 MIT. Feed data remains subject to the terms of the originating providers (adsb.lol, adsb.fi, OpenSky, BoM, Emergency WA, Main Roads WA, MyFireWatch / Landgate, Aviation Weather Center, VATSIM, NOAA, OurAirports, FlightAware).
