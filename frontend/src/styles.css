@@ -1703,21 +1703,34 @@ a.movement-row:hover {
   outline: none;
 }
 
-.map-toolbar {
+.map-leftstack {
   position: absolute;
   top: 12px;
   left: 12px;
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: min(calc(100% - 360px), 980px);
+  z-index: 20;
+  pointer-events: none;
+}
+
+.map-leftstack > * {
+  pointer-events: auto;
+}
+
+.map-toolbar {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 14px;
-  max-width: calc(100% - 24px);
+  max-width: 100%;
   padding: 7px 10px;
   background: rgba(8, 13, 20, 0.88);
   border: 1px solid var(--line);
   border-radius: 6px;
   backdrop-filter: blur(10px);
-  z-index: 20;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
@@ -1908,9 +1921,6 @@ a.movement-row:hover {
 }
 
 .map-legend {
-  position: absolute;
-  left: 12px;
-  bottom: 30px;
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
@@ -1923,7 +1933,6 @@ a.movement-row:hover {
   border-radius: 5px;
   padding: 7px 10px;
   backdrop-filter: blur(8px);
-  z-index: 20;
 }
 
 .map-legend span {

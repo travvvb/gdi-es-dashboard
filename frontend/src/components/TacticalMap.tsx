@@ -21,7 +21,6 @@ import {
   ALERT_RADIUS_KM,
   bearingDeg,
   circlePolygon,
-  DEFAULT_VIEW_RADIUS_KM,
   destinationPoint,
   geometryAnchor,
   haversineKm,
@@ -1364,127 +1363,132 @@ export function TacticalMap({
     <div className="map-shell">
       <div ref={containerRef} className="map-canvas" />
 
-      <div className="map-toolbar">
-        <div className="map-toolbar-group">
-          <span className="map-toolbar-label">LAYERS</span>
-          <button
-            type="button"
-            className={`layer-btn ${layers.satellite ? 'is-on' : ''}`}
-            onClick={() => onLayersChange({ satellite: !layers.satellite })}
-          >
-            <span className="layer-swatch swatch-sat" />
-            SATELLITE
-          </button>
-          <button
-            type="button"
-            className={`layer-btn ${layers.rings ? 'is-on' : ''}`}
-            onClick={() => onLayersChange({ rings: !layers.rings })}
-          >
-            <span className="layer-swatch swatch-ring" />
-            RANGE RINGS
-          </button>
-          <button
-            type="button"
-            className={`layer-btn ${layers.roads ? 'is-on' : ''}`}
-            onClick={() => onLayersChange({ roads: !layers.roads })}
-          >
-            <span className="layer-swatch swatch-road" />
-            ROADS
-          </button>
-          <button
-            type="button"
-            className={`layer-btn ${layers.railways ? 'is-on' : ''}`}
-            onClick={() => onLayersChange({ railways: !layers.railways })}
-          >
-            <span className="layer-swatch swatch-rail" />
-            RAIL
-          </button>
-          <button
-            type="button"
-            className={`layer-btn ${layers.hotspots ? 'is-on' : ''}`}
-            onClick={() => onLayersChange({ hotspots: !layers.hotspots })}
-          >
-            <span className="layer-swatch swatch-fire" />
-            HOTSPOTS
-          </button>
-          <button
-            type="button"
-            className={`layer-btn ${layers.places ? 'is-on' : ''}`}
-            onClick={() => onLayersChange({ places: !layers.places })}
-          >
-            <span className="layer-swatch swatch-place" />
-            PLACES
-          </button>
-          <button
-            type="button"
-            className={`layer-btn ${layers.mines ? 'is-on' : ''}`}
-            onClick={() => onLayersChange({ mines: !layers.mines })}
-          >
-            <span className="layer-swatch swatch-mine" />
-            MINESITES
-          </button>
-          <button
-            type="button"
-            className={`layer-btn ${layers.airstrips ? 'is-on' : ''}`}
-            onClick={() => onLayersChange({ airstrips: !layers.airstrips })}
-          >
-            <span className="layer-swatch swatch-strip" />
-            AIRSTRIPS
-          </button>
-          <button
-            type="button"
-            className={`layer-btn ${layers.warnings ? 'is-on' : ''}`}
-            onClick={() => onLayersChange({ warnings: !layers.warnings })}
-          >
-            <span className="layer-swatch swatch-warn" />
-            WARNINGS
-          </button>
-        </div>
-
-        <div className="map-toolbar-group">
-          <span className="map-toolbar-label">TRAFFIC</span>
-          <div className="segmented">
+      <div className="map-leftstack">
+        <div className="map-toolbar">
+          <div className="map-toolbar-group">
+            <span className="map-toolbar-label">LAYERS</span>
             <button
               type="button"
-              className={layers.traffic === 'all' ? 'is-on' : ''}
-              onClick={() => onLayersChange({ traffic: 'all' })}
+              className={`layer-btn ${layers.satellite ? 'is-on' : ''}`}
+              onClick={() => onLayersChange({ satellite: !layers.satellite })}
             >
-              ALL
+              <span className="layer-swatch swatch-sat" />
+              SATELLITE
             </button>
             <button
               type="button"
-              className={layers.traffic === 'rescue' ? 'is-on' : ''}
-              onClick={() => onLayersChange({ traffic: 'rescue' })}
+              className={`layer-btn ${layers.rings ? 'is-on' : ''}`}
+              onClick={() => onLayersChange({ rings: !layers.rings })}
             >
-              RESCUE / INBOUND
+              <span className="layer-swatch swatch-ring" />
+              RANGE RINGS
+            </button>
+            <button
+              type="button"
+              className={`layer-btn ${layers.roads ? 'is-on' : ''}`}
+              onClick={() => onLayersChange({ roads: !layers.roads })}
+            >
+              <span className="layer-swatch swatch-road" />
+              ROADS
+            </button>
+            <button
+              type="button"
+              className={`layer-btn ${layers.railways ? 'is-on' : ''}`}
+              onClick={() => onLayersChange({ railways: !layers.railways })}
+            >
+              <span className="layer-swatch swatch-rail" />
+              RAIL
+            </button>
+            <button
+              type="button"
+              className={`layer-btn ${layers.hotspots ? 'is-on' : ''}`}
+              onClick={() => onLayersChange({ hotspots: !layers.hotspots })}
+            >
+              <span className="layer-swatch swatch-fire" />
+              HOTSPOTS
+            </button>
+            <button
+              type="button"
+              className={`layer-btn ${layers.places ? 'is-on' : ''}`}
+              onClick={() => onLayersChange({ places: !layers.places })}
+            >
+              <span className="layer-swatch swatch-place" />
+              PLACES
+            </button>
+            <button
+              type="button"
+              className={`layer-btn ${layers.mines ? 'is-on' : ''}`}
+              onClick={() => onLayersChange({ mines: !layers.mines })}
+            >
+              <span className="layer-swatch swatch-mine" />
+              MINESITES
+            </button>
+            <button
+              type="button"
+              className={`layer-btn ${layers.airstrips ? 'is-on' : ''}`}
+              onClick={() => onLayersChange({ airstrips: !layers.airstrips })}
+            >
+              <span className="layer-swatch swatch-strip" />
+              AIRSTRIPS
+            </button>
+            <button
+              type="button"
+              className={`layer-btn ${layers.warnings ? 'is-on' : ''}`}
+              onClick={() => onLayersChange({ warnings: !layers.warnings })}
+            >
+              <span className="layer-swatch swatch-warn" />
+              WARNINGS
+            </button>
+          </div>
+
+          <div className="map-toolbar-group">
+            <span className="map-toolbar-label">TRAFFIC</span>
+            <div className="segmented">
+              <button
+                type="button"
+                className={layers.traffic === 'all' ? 'is-on' : ''}
+                onClick={() => onLayersChange({ traffic: 'all' })}
+              >
+                ALL
+              </button>
+              <button
+                type="button"
+                className={layers.traffic === 'rescue' ? 'is-on' : ''}
+                onClick={() => onLayersChange({ traffic: 'rescue' })}
+              >
+                RESCUE / INBOUND
+              </button>
+            </div>
+          </div>
+
+          <div className="map-toolbar-group">
+            <span className="map-toolbar-label">TOOLS</span>
+            <button
+              type="button"
+              className={`layer-btn ${measuring ? 'is-on' : ''}`}
+              onClick={toggleMeasure}
+              title="Measure distance between points on the map"
+            >
+              <span className="layer-swatch swatch-measure" />
+              MEASURE
             </button>
           </div>
         </div>
 
-        <div className="map-toolbar-group">
-          <span className="map-toolbar-label">TOOLS</span>
-          <button
-            type="button"
-            className={`layer-btn ${measuring ? 'is-on' : ''}`}
-            onClick={toggleMeasure}
-            title="Measure distance between points on the map"
-          >
-            <span className="layer-swatch swatch-measure" />
-            MEASURE
-          </button>
+        <div className="map-legend">
+          <span><i style={{ background: SEVERITY_COLOR.emergency }} />EMERGENCY</span>
+          <span><i style={{ background: SEVERITY_COLOR.watch }} />WATCH</span>
+          <span><i style={{ background: SEVERITY_COLOR.advisory }} />ADVISORY</span>
+          <span><i className="lg-road" />MAJOR ROAD</span>
+          <span><i className="lg-rail" />RAILWAY</span>
+          <span><i className="lg-hotspot" />HOTSPOT</span>
+          <span><i className="lg-place" />WAYPOINT</span>
+          <span><i className="lg-rescue" />RESCUE</span>
+          <span><i className="lg-stale" />LAST KNOWN</span>
         </div>
       </div>
 
       <div className="map-topright">
-        <button
-          type="button"
-          className="map-recentre"
-          onClick={recenter}
-          title={`Return to the default ${DEFAULT_VIEW_RADIUS_KM} km operating view`}
-        >
-          ⌖ RECENTRE {DEFAULT_VIEW_RADIUS_KM} KM
-        </button>
-
         {(measuring || measurePoints > 0) && (
           <div className="measure-panel">
             <div className="measure-head">
@@ -1517,18 +1521,6 @@ export function TacticalMap({
           onRemove={onRemoveAcknowledged}
           onClear={onClearAcknowledged}
         />
-      </div>
-
-      <div className="map-legend">
-        <span><i style={{ background: SEVERITY_COLOR.emergency }} />EMERGENCY</span>
-        <span><i style={{ background: SEVERITY_COLOR.watch }} />WATCH</span>
-        <span><i style={{ background: SEVERITY_COLOR.advisory }} />ADVISORY</span>
-        <span><i className="lg-road" />MAJOR ROAD</span>
-        <span><i className="lg-rail" />RAILWAY</span>
-        <span><i className="lg-hotspot" />HOTSPOT</span>
-        <span><i className="lg-place" />WAYPOINT</span>
-        <span><i className="lg-rescue" />RESCUE</span>
-        <span><i className="lg-stale" />LAST KNOWN</span>
       </div>
     </div>
   );
