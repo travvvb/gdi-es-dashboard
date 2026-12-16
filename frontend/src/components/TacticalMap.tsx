@@ -11,6 +11,7 @@ import {
   categoryColor,
   compass,
   fmtAlt,
+  fmtDateTime,
   fmtDeg,
   fmtDistance,
   SEVERITY_COLOR,
@@ -191,6 +192,11 @@ interface SimpleMarkerEntry {
   el: HTMLDivElement;
 }
 
+interface HotspotMarkerEntry {
+  marker: maplibregl.Marker;
+  el: HTMLDivElement;
+}
+
 type AircraftElement = Omit<AircraftEntry, 'marker'>;
 
 function makeAircraftElement(icao24: string): AircraftElement {
@@ -253,10 +259,13 @@ export function TacticalMap({
   clearRef.current = onClearSelection;
   const hotspotsRef = useRef(onHotspots);
   hotspotsRef.current = onHotspots;
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
   const measuringRef = useRef(false);
   const measurePointsRef = useRef<Array<[number, number]>>([]);
 
   const acMarkers = useRef(new Map<string, AircraftEntry>());
+  const hotspotMarkers = useRef(new Map<string, HotspotMarkerEntry>());
 
   /**
    * Push the in-progress measurement into the map sources and recompute the
@@ -826,6 +835,64 @@ export function TacticalMap({
     if (!ready || !map) return;
     let cancelled = false;
 
+    const clearHotspotMarkers = () => {
+      for (const entry of hotspotMarkers.current.values()) entry.marker.remove();
+      hotspotMarkers.current.clear();
+    };
+
+    const syncHotspotMarkers = (clusters: HotspotCluster[]) => {
+      const nextIds = new Set<string>();
+      for (const cluster of clusters) {
+        const id = `h:${cluster.lat.toFixed(4)}:${cluster.lon.toFixed(4)}`;
+        nextIds.add(id);
+        const ts = fmtDateTime(cluster.detectedAt ?? null);
+        const label = `${cluster.km.toFixed(1)} KM FROM YKDD`;
+        const title = `MyFireWatch hotspot\nDetected (overlay fetch): ${ts}\nDistance from YKDD: ${cluster.km.toFixed(1)} km\nPixels: ${cluster.pixels}`;
+
+        const existing = hotspotMarkers.current.get(id);
+        if (existing) {
+          existing.marker.setLngLat([cluster.lon, cluster.lat]);
+          existing.el.style.display = layersRef.current.hotspots ? '' : 'none';
+          existing.el.title = title;
+          const labelEl = existing.el.querySelector<HTMLSpanElement>('.hotspot-label');
+          const metaEl = existing.el.querySelector<HTMLSpanElement>('.hotspot-meta');
+          if (labelEl) labelEl.textContent = label;
+          if (metaEl) metaEl.textContent = ts === '—' ? 'TIME UNKNOWN' : ts;
+          continue;
+        }
+
+        const el = document.createElement('div');
+        el.className = 'hotspot-marker';
+        el.style.display = layersRef.current.hotspots ? '' : 'none';
+        el.title = title;
+
+        const dot = document.createElement('span');
+        dot.className = 'hotspot-dot';
+
+        const text = document.createElement('div');
+        text.className = 'hotspot-text';
+        const labelEl = document.createElement('span');
+        labelEl.className = 'hotspot-label';
+        labelEl.textContent = label;
+        const metaEl = document.createElement('span');
+        metaEl.className = 'hotspot-meta';
+        metaEl.textContent = ts === '—' ? 'TIME UNKNOWN' : ts;
+        text.append(labelEl, metaEl);
+        el.append(dot, text);
+
+        const marker = new maplibregl.Marker({ element: el, anchor: 'left' })
+          .setLngLat([cluster.lon, cluster.lat])
+          .addTo(map);
+        hotspotMarkers.current.set(id, { marker, el });
+      }
+
+      for (const [id, entry] of hotspotMarkers.current) {
+        if (nextIds.has(id)) continue;
+        entry.marker.remove();
+        hotspotMarkers.current.delete(id);
+      }
+    };
+
     const load = async (reason: string) => {
       try {
         const response = await fetch('/api/hotspots.png', { cache: 'no-store' });
@@ -834,6 +901,7 @@ export function TacticalMap({
           if (response.status === 404) {
             const source = map.getSource('hotspots') as maplibregl.ImageSource | undefined;
             source?.updateImage({ url: TRANSPARENT_PNG, coordinates: bboxCoordinates(scopeBbox(SCOPE_RADIUS_KM)) });
+            clearHotspotMarkers();
             hotspotsRef.current?.([]);
             console.info('[hotspots] overlay cleared (no source overlay)', { reason });
           } else {
@@ -844,16 +912,18 @@ export function TacticalMap({
         const bbox =
           parseBbox(response.headers.get('x-scope-bbox')) ??
           scopeBbox(SCOPE_RADIUS_KM);
-        const overlay = await renderHotspotOverlay(await response.blob(), bbox);
+        const fetchedAt = response.headers.get('X-Hotspots-Fetched-At');
+        const overlay = await renderHotspotOverlay(await response.blob(), bbox, fetchedAt);
         if (cancelled) return;
         const source = map.getSource('hotspots') as maplibregl.ImageSource | undefined;
         source?.updateImage({ url: overlay.url, coordinates: bboxCoordinates(bbox) });
+        syncHotspotMarkers(overlay.clusters);
         hotspotsRef.current?.(overlay.clusters);
         hotspotLoaded.current = true;
         console.info('[hotspots] overlay refreshed', {
           reason,
           clusters: overlay.clusters.length,
-          fetchedAt: response.headers.get('X-Hotspots-Fetched-At'),
+          fetchedAt,
         });
       } catch (err) {
         console.warn('[hotspots] overlay unavailable', { reason, err: err instanceof Error ? err.message : String(err) });
@@ -865,6 +935,7 @@ export function TacticalMap({
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      clearHotspotMarkers();
     };
   }, [ready, state?.generatedAt]);
 
@@ -876,6 +947,9 @@ export function TacticalMap({
       'visibility',
       layers.hotspots ? 'visible' : 'none'
     );
+    for (const entry of hotspotMarkers.current.values()) {
+      entry.el.style.display = layers.hotspots ? '' : 'none';
+    }
   }, [ready, layers.hotspots]);
 
   /* --------------------------------- places -------------------------------- */

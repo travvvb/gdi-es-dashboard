@@ -15,6 +15,8 @@ export interface HotspotCluster extends LatLon {
   km: number;
   /** Number of coloured source pixels in the cluster. */
   pixels: number;
+  /** Overlay fetch/render timestamp (ISO). Source has no per-hotspot detection timestamp. */
+  detectedAt?: string | null;
 }
 
 export interface HotspotOverlay {
@@ -98,7 +100,8 @@ function mergeNearby(
 
 export async function renderHotspotOverlay(
   blob: Blob,
-  bbox: Bbox
+  bbox: Bbox,
+  detectedAt: string | null = null
 ): Promise<HotspotOverlay> {
   const objectUrl = URL.createObjectURL(blob);
   try {
@@ -139,6 +142,7 @@ export async function renderHotspotOverlay(
             ...latLon,
             km: haversineKm(YKDD, latLon),
             pixels: point.n,
+            detectedAt,
           };
         }
       )

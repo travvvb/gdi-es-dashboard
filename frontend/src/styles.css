@@ -2537,6 +2537,56 @@ a.movement-row:hover {
   border-color: rgba(56, 189, 248, 0.6);
 }
 
+/* Hotspot markers ------------------------------------------------------- */
+
+.hotspot-marker {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: default;
+  pointer-events: auto;
+}
+
+.hotspot-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fde68a 0 28%, #f97316 34% 70%, #b91c1c 74%);
+  box-shadow: 0 0 7px rgba(249, 115, 22, 0.8);
+  border: 1px solid rgba(120, 53, 15, 0.55);
+  flex: 0 0 auto;
+}
+
+.hotspot-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 5px;
+  background: rgba(6, 10, 16, 0.8);
+  border: 1px solid rgba(249, 115, 22, 0.35);
+  border-radius: 3px;
+  backdrop-filter: blur(4px);
+}
+
+.hotspot-label {
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.08em;
+  color: #fdba74;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
+.hotspot-meta {
+  font-family: var(--mono);
+  font-size: 6.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
 /* ============================== Boot state =============================== */
 
 .boot-overlay {
