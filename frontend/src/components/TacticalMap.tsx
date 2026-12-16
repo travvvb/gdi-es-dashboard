@@ -32,7 +32,6 @@ import {
   scopeBbox,
   WEATHER_STATIONS,
   YKDD,
-  YKDD_ALIAS,
   YKDD_RUNWAY,
 } from '../lib/geo';
 import type { Bbox } from '../lib/geo';
@@ -1485,13 +1484,6 @@ export function TacticalMap({
         >
           ⌖ RECENTRE {DEFAULT_VIEW_RADIUS_KM} KM
         </button>
-        <div className="map-meta">
-          <span>YKDD / {YKDD_ALIAS} {YKDD.lat.toFixed(4)} / {YKDD.lon.toFixed(4)}</span>
-          <span className="meta-sep">|</span>
-          <span>RWY {YKDD_RUNWAY}</span>
-          <span className="meta-sep">|</span>
-          <span>SCOPE {SCOPE_RADIUS_KM} KM</span>
-        </div>
 
         {(measuring || measurePoints > 0) && (
           <div className="measure-panel">

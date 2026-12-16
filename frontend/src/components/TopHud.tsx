@@ -99,14 +99,15 @@ export function TopHud({
         <div className="brand-text">
           <h1>
             GUDAI-DARRI <span className="brand-slash">//</span>{' '}
-            <span className="brand-accent">YKDD / OOD</span> OPS
+            <span className="brand-accent">YKDD / OOD</span>{' '}
+            <span className="brand-es">ES</span> OPS
             <span
               className={`link-dot ${connected ? 'is-live' : 'is-down'}`}
               title={connected ? 'Telemetry stream live' : 'Reconnecting to telemetry stream'}
             />
           </h1>
           <div className="brand-sub">
-            YKDD ALSO KNOWN AS OOD · EAST PILBARA · WESTERN AUSTRALIA · 100 KM TACTICAL SCOPE
+            EAST PILBARA · WESTERN AUSTRALIA · 100 KM TACTICAL SCOPE
           </div>
         </div>
         <div className="hud-actions">

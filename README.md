@@ -1,4 +1,4 @@
-﻿# GUDAI-DARRI // YKDD / OOD OPS
+﻿# GUDAI-DARRI // YKDD / OOD ES OPS
 
 [![Release](https://img.shields.io/github/v/release/travvvb/gdi-es-dashboard?display_name=tag&sort=semver)](https://github.com/travvvb/gdi-es-dashboard/releases)
 [![Issues](https://img.shields.io/github/issues/travvvb/gdi-es-dashboard)](https://github.com/travvvb/gdi-es-dashboard/issues)

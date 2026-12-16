@@ -1,5 +1,5 @@
 /* ============================================================================
-   GUDAI-DARRI // YKDD / OOD OPS — tactical dark theme
+   GUDAI-DARRI // YKDD / OOD ES OPS — tactical dark theme
    ========================================================================== */
 
 :root {
@@ -218,6 +218,10 @@ button {
 
 .brand-accent {
   color: var(--cyan);
+}
+
+.brand-es {
+  color: #ef4444;
 }
 
 .brand-sub {
