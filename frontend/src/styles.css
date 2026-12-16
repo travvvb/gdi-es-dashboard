@@ -1722,11 +1722,11 @@ a.movement-row:hover {
 
 .map-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 14px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
   max-width: 100%;
-  padding: 7px 10px;
+  padding: 8px 10px;
   background: rgba(8, 13, 20, 0.88);
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -1737,7 +1737,7 @@ a.movement-row:hover {
 .map-toolbar-group {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .map-toolbar-label {
@@ -1745,7 +1745,9 @@ a.movement-row:hover {
   font-size: 7.5px;
   letter-spacing: 0.18em;
   color: var(--muted);
+  min-width: 52px;
   margin-right: 2px;
+  flex: 0 0 52px;
 }
 
 .layer-btn {

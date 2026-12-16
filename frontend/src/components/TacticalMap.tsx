@@ -1442,19 +1442,6 @@ export function TacticalMap({
           </div>
 
           <div className="map-toolbar-group">
-            <span className="map-toolbar-label">TOOLS</span>
-            <button
-              type="button"
-              className={`layer-btn ${measuring ? 'is-on' : ''}`}
-              onClick={toggleMeasure}
-              title="Measure distance between points on the map"
-            >
-              <span className="layer-swatch swatch-measure" />
-              MEASURE
-            </button>
-          </div>
-
-          <div className="map-toolbar-group">
             <span className="map-toolbar-label">TRAFFIC</span>
             <div className="segmented">
               <button
@@ -1472,6 +1459,19 @@ export function TacticalMap({
                 RESCUE / INBOUND
               </button>
             </div>
+          </div>
+
+          <div className="map-toolbar-group">
+            <span className="map-toolbar-label">TOOLS</span>
+            <button
+              type="button"
+              className={`layer-btn ${measuring ? 'is-on' : ''}`}
+              onClick={toggleMeasure}
+              title="Measure distance between points on the map"
+            >
+              <span className="layer-swatch swatch-measure" />
+              MEASURE
+            </button>
           </div>
         </div>
 
